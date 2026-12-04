@@ -1,0 +1,135 @@
+import { describe, expect, it } from "vitest";
+import { formatRaiNganWah, toRaiNganWah } from "./units";
+import { makeFrame } from "./projection";
+import { heightPlaneSetback, neighbourSetback, roadSetbackFromBoundary } from "./rules/ya9";
+import { computeEnvelope, plateAt, type PlotInput } from "./envelope";
+import { analyze, longestFrontage } from "./analyze";
+
+// 40 m wide (x) by 30 m deep (y); edge 0 is the south edge.
+const rect = (south: number | null): PlotInput => ({
+  ring: [[0, 0], [40, 0], [40, 30], [0, 30]],
+  roadWidths: [south, null, null, null],
+});
+
+describe("units", () => {
+  it("converts m² to rai-ngan-wah", () => {
+    expect(toRaiNganWah(1600)).toEqual({ rai: 1, ngan: 0, wah: 0 });
+    expect(toRaiNganWah(2000)).toEqual({ rai: 1, ngan: 1, wah: 0 });
+    expect(formatRaiNganWah(1604)).toBe("1-0-1.0");
+    expect(formatRaiNganWah(1199.99999)).toBe("0-3-0.0");
+  });
+});
+
+describe("projection", () => {
+  it("round-trips and has metre scale near Bangkok", () => {
+    const f = makeFrame([100.583, 13.734]);
+    const p = f.toLocal([100.584, 13.735]);
+    expect(p[0]).toBeCloseTo(108.2, 0); // 0.001° lng ≈ 108 m at 13.7° N
+    expect(p[1]).toBeCloseTo(110.6, 0); // 0.001° lat ≈ 110.6 m
+    const back = f.toLngLat(p);
+    expect(back[0]).toBeCloseTo(100.584, 9);
+    expect(back[1]).toBeCloseTo(13.735, 9);
+  });
+});
+
+describe("R7 road setback (BMA ข้อ 50)", () => {
+  it("measures from centreline under 10 m, from boundary at 10 m and above", () => {
+    expect(roadSetbackFromBoundary(5, true)).toBe(3.5); // 6 from centre on a 5 m road
+    expect(roadSetbackFromBoundary(6, true)).toBe(3);
+    expect(roadSetbackFromBoundary(8, true)).toBe(2);
+    expect(roadSetbackFromBoundary(10, true)).toBe(1);
+    expect(roadSetbackFromBoundary(20, true)).toBe(2);
+    expect(roadSetbackFromBoundary(24, true)).toBe(2);
+    expect(roadSetbackFromBoundary(4, false)).toBe(1); // small house: 3 m from centre
+    expect(roadSetbackFromBoundary(8, false)).toBe(0);
+  });
+});
+
+describe("R8 height plane and R11", () => {
+  it("adds max(0, z/2 - W)", () => {
+    expect(heightPlaneSetback(16, 8)).toBe(0);
+    expect(heightPlaneSetback(30, 8)).toBe(7);
+    expect(neighbourSetback(9)).toBe(2);
+    expect(neighbourSetback(9.01)).toBe(3);
+  });
+});
+
+describe("plates", () => {
+  it("low-rise plate on a 10 m road is the exact offset rectangle", () => {
+    // road edge: 1 m (W/10); other edges: 2 m openings rule at z = 3
+    const p = plateAt(rect(10), 3, "low");
+    expect(p.area).toBeCloseTo(36 * 27, 0);
+  });
+
+  it("each rule visibly changes the plate", () => {
+    const base = plateAt(rect(10), 9, "low").area; // 2 m sides
+    const above9 = plateAt(rect(10), 10, "low").area; // 3 m sides
+    expect(above9).toBeLessThan(base);
+    const narrow = plateAt(rect(8), 3, "low").area; // 8 m road: 2 m from boundary
+    expect(narrow).toBeCloseTo(36 * 26, 0);
+  });
+
+  it("high-rise plate uses 6 m everywhere and the 2:1 plane cuts the road side", () => {
+    expect(plateAt(rect(10), 30, "high").area).toBeCloseTo(28 * 18, 0); // plane 5 < 6
+    expect(plateAt(rect(10), 50, "high").area).toBeCloseTo(28 * 9, 0); // plane 15
+  });
+
+  it("envelope closes where the plane meets the back setback", () => {
+    // z/2 - 10 = 24 at z = 68
+    const env = computeEnvelope(rect(10), { regime: "high", step: 1, maxHeight: 400 });
+    expect(env.height).toBe(67);
+  });
+
+  it("low-rise envelope never reaches 23 m", () => {
+    const env = computeEnvelope(rect(10), { regime: "low", step: 1, maxHeight: 400 });
+    expect(env.height).toBeLessThan(23);
+    expect(env.height).toBeGreaterThan(22.9);
+  });
+
+  it("handles a concave L-shaped plot", () => {
+    const L: PlotInput = {
+      ring: [[0, 0], [30, 0], [30, 15], [15, 15], [15, 30], [0, 30]],
+      roadWidths: [null, null, null, null, null, null],
+    };
+    // Sharp inner L is 26 × 11 + 11 × 15 = 451. The true set of points >= 2 m
+    // from the boundary also keeps the 2 × 2 corner square minus the quarter
+    // circle around the reflex vertex: + (4 - π).
+    expect(plateAt(L, 3, "low").area).toBeCloseTo(451 + 4 - Math.PI, 1);
+  });
+
+  it("keeps edge attributes when the ring is drawn clockwise", () => {
+    const cw: PlotInput = { ring: [[0, 0], [0, 30], [40, 30], [40, 0]], roadWidths: [null, null, null, 10] };
+    expect(plateAt(cw, 3, "low").area).toBeCloseTo(36 * 27, 0);
+  });
+});
+
+describe("analysis", () => {
+  it("floor areas add up", () => {
+    const a = analyze({ plot: rect(10), buildingType: "condo", floorHeight: 3, regime: "high" });
+    const sum = a.floors.floors.reduce((s, f) => s + f.area, 0);
+    expect(a.floors.gfa).toBeCloseTo(sum, 6);
+    expect(a.maxGfaByFar).toBeCloseTo(7 * 1200, 6);
+  });
+
+  it("a 7 m soi cannot take a high-rise, so the regime drops to low", () => {
+    const a = analyze({ plot: rect(7), buildingType: "condo", floorHeight: 3, regime: "auto" });
+    expect(a.access.ok).toBe(false);
+    expect(a.regime).toBe("low");
+    expect(a.envelope.height).toBeLessThan(23);
+  });
+
+  it("condo vs office changes the BMA open-space rule, but OSR at full FAR binds both in ย.9", () => {
+    const c = analyze({ plot: rect(10), buildingType: "condo", floorHeight: 3, regime: "high" });
+    const o = analyze({ plot: rect(10), buildingType: "office", floorHeight: 3, regime: "high" });
+    expect(c.minOpenSpaceLand).toBeCloseTo(0.3 * 1200, 6);
+    expect(o.minOpenSpaceLand).toBeCloseTo(0.1 * 1200, 6);
+    // 4.5% × 7 = 31.5% of land > 30% > 10%
+    expect(c.minOpenSpaceAtMaxGfa).toBeCloseTo(0.315 * 1200, 6);
+    expect(c.maxFootprint).toBeCloseTo(o.maxFootprint, 6);
+  });
+
+  it("frontage adds up collinear edges on the same road", () => {
+    const plot: PlotInput = { ring: [[0, 0], [6, 0], [13, 0], [13, 20], [0, 20]], roadWidths: [10, 10, null, null, null] };
+    expect(longestFrontage(plot, 10).length).toBeCloseTo(13, 6);
+  });
+});

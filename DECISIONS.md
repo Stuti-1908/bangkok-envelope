@@ -1,0 +1,151 @@
+# DECISIONS.md
+
+The brief says questions won't be answered, so every judgment call is logged here: what was unclear, what I picked, and why.
+Times are IST, with hours since the clock started.
+
+Clock started: Fri 4 Dec 2026, 21:19:35 IST  ·  Deadline: Sun 6 Dec 2026, 21:19:35 IST
+
+Legal sources used throughout:
+- **PLAN**: Ministerial Regulation enforcing the Bangkok Comprehensive Plan B.E. 2556, Royal Gazette vol. 130 part 41 ก, 16 May 2556 (text extracted from the gazette PDF)
+- **BMA**: Bangkok Metropolitan Administration Building Control Ordinance B.E. 2544 (ASA consolidated text)
+- **MR55**: Ministerial Regulation No. 55 (B.E. 2543) under the Building Control Act (ASA consolidated text, cross-checked with the OCS transcription)
+- **MR33**: Ministerial Regulation No. 33 (B.E. 2535) on high-rise and extra-large buildings (ASA consolidated text, OCS transcription for ข้อ 2)
+
+---
+
+## D-001 · Use the 2013 plan, not the draft 4th revision
+- **When:** 4 Dec, ~23:00 · hour 2
+- **Context:** The draft 4th revision was on public display Aug to Nov 2026 and is expected to take effect in 2027. The brief says "real", so which law?
+- **Options:** 2013 plan (in force) / draft 4th revision / both
+- **Decision:** PLAN B.E. 2556 is the law the tool applies. The draft is mentioned in the write-up, not computed.
+- **Why:** A developer buying land today is bound by the plan in force. Draft numbers can still change after the hearing.
+- **Trade-off / risk:** Results may be out of date within a year.
+- **Revisit if:** The 4th revision is published in the Royal Gazette.
+
+## D-002 · One zone: ย.9, sub-zone ย.9-19, Thonglor
+- **When:** 5 Dec, ~00:00 · hour 3
+- **Context:** The brief asks for one zone done properly. The plan text only names areas ย.9-1 to ย.9-30; the boundaries are on the annexed map.
+- **Options:** ย.8 / ย.9 / ย.10 / a commercial zone
+- **Decision:** ย.9 (high-density residential, brown): FAR 7 : 1, OSR ≥ 4.5%, permeable ground ≥ 50% of open space, all from PLAN ข้อ 16. Site box lat 13.7265 to 13.7420, lon 100.5740 to 100.5920 (mid-Thonglor to Ekkamai, north of the Sukhumvit commercial strip).
+- **Why:** Condo-heavy, and it has wide, medium and narrow roads side by side, so every road rule shows up. I confirmed the ย.9-19 block myself on the official zoning map; the AI could not find a published GIS layer and said so instead of guessing.
+- **Trade-off / risk:** Any plot drawn outside ย.9-19 is still computed with ย.9 rules.
+- **Revisit if:** A machine-readable zoning layer becomes available; then zone lookup per plot.
+
+## D-003 · Apply BMA 2544 and MR 55 together, stricter value wins; MR 33 always applies
+- **When:** 4 Dec, ~23:30 · hour 2
+- **Context:** Inside Bangkok both the BMA ordinance and MR 55 regulate setbacks and open space, and they differ (e.g. open space 30% of land in BMA ข้อ 52 vs 30% of the largest floor in MR 55 ข้อ 33). None of the texts I read says which prevails.
+- **Decision:** Take the stricter value per rule and cite both. MR 33 always applies to high-rise or extra-large buildings.
+- **Why:** A developer's question is "what is safe to plan for". Stricter is safe.
+- **Trade-off / risk:** Can understate what a permit office would actually allow.
+- **Revisit if:** A BMA permit officer or Thai counsel confirms which text governs.
+
+## D-004 · Corner plots: every fronting road applies its own 2 : 1 plane
+- **When:** 4 Dec, ~23:30 · hour 2
+- **Context:** MR 55 ข้อ 46 says use the wider road on corners (narrow-road frontage ≤ 60 m); BMA ข้อ 49 only says "nearest road". Both measure from the road nearest the building, not each point.
+- **Decision:** Each road edge cuts the envelope with its own plane, so at every point the strictest plane wins.
+- **Why:** Conservative, and correct for the narrow side of a corner plot under the BMA reading.
+- **Trade-off / risk:** On corner plots this can be lower than the MR 55 ข้อ 46 reading allows.
+- **Revisit if:** Permit practice confirms the wider-road reading; then add it as a toggle.
+
+## D-005 · High-rise vs low-rise envelope, chosen by road access
+- **When:** 5 Dec, ~00:00 · hour 3
+- **Context:** MR 33 is a cliff: at ≥ 23 m or ≥ 10,000 m² the building needs 6 m from every boundary and road (ข้อ 4), a 6 m fire road around it (ข้อ 3), and 12 m frontage on a ≥ 10 m road (ข้อ 2).
+- **Decision:** Two envelopes. Low-rise: capped just under 23 m and 10,000 m², no MR 33. High-rise: 6 m all round, no height cap except the planes. "Auto" picks high-rise only when ข้อ 2 access passes. The ข้อ 3 fire road is assumed to fit inside the ข้อ 4 setback.
+- **Why:** The two regimes are genuinely different products, and the 7 m soi case must visibly fail high-rise.
+- **Trade-off / risk:** The fire road is not drawn or checked yet.
+- **Revisit if:** Concepts need a fire-road layout; then check the 6 m clear width explicitly.
+
+## D-006 · FAR bonuses are out of scope
+- **When:** 4 Dec, ~23:30 · hour 2
+- **Context:** PLAN ข้อ 51 to 57 allow up to +20% FAR for affordable housing, public open space, park-and-ride, water retention and green building.
+- **Decision:** Base FAR 7 only; bonuses listed in "what's next".
+- **Why:** Each bonus needs design inputs the brief does not give. Base FAR is what a developer underwrites first.
+
+## D-007 · How height and floors are measured
+- **When:** 5 Dec, ~00:00 · hour 3
+- **Decision:** Height is measured to the roof deck (MR 55 ข้อ 1, MR 33 ข้อ 1; flat roofs assumed). Each floor's allowed plate is tested at the top of that floor, which is conservative because setbacks only grow with height. Floor-to-floor default 3.0 m, editable (2.6 to 6.0 m). The envelope surface is sliced every 1.0 m.
+- **Trade-off / risk:** The 1 m slicing makes the 2 : 1 slope a fine staircase rather than a true plane; never on the unsafe side.
+
+## D-008 · Road width
+- **When:** 5 Dec, ~00:00 · hour 3
+- **Context:** The rules use right-of-way width (เขตทาง). OSM in the box has width tags on 0% of 629 roads and lane counts on 4.3%.
+- **Decision:** Width per plot edge is editable. Drawn plots get an estimate from OSM (lanes × 3.25 m + 3 m, or a class default) and the user is told to confirm it. Presets use 18 m for Thonglor main road, 10 m and 7 m for the sois, from the candidate's survey of the area, flagged as assumptions in the UI. The road centreline is assumed to sit W/2 beyond the plot boundary.
+- **Revisit if:** BMA road-width data or a cadastral road layer can be baked in.
+
+## D-009 · Pre-baked static site data, no live API at runtime
+- **When:** 5 Dec, ~00:00 · hour 3
+- **Decision:** `scripts/bake-site.ts` pulls OSM buildings and roads for the box once (via an Overpass mirror; the main endpoint refused scripted use) into `public/site/*.geojson`. No Google 3D tiles.
+- **Why:** Zero runtime failure risk and no API key or billing exposed on a public link.
+- **Result of first bake (OSM base 2026-12-04):** 3,753 buildings; only 2 (0.1%) have a height tag and 52 (1.4%) a level count; 98.6% use estimated heights. 629 roads.
+- **Trade-off / risk:** Surrounding heights are mostly guesses. They are drawn in a lighter grey and the footer says so.
+- **Revisit if:** Overture buildings (which carry more heights) can be baked within time; that is the next data step.
+
+## D-010 · Geometry engine
+- **When:** 4 Dec, ~23:30 · hour 2
+- **Decision:** Pure TypeScript, no DOM. Local east-north-up metres around the plot centroid (WGS84 radii; error far under 1 cm over a plot). Clipper2 on integer millimetres. Allowed plate at height z = plot minus the union of per-edge setback regions.
+- **Why:** Uniform polygon offsetting cannot give different setbacks per edge and breaks on concave plots.
+
+## D-011 · Building types: condominium and office
+- **When:** 5 Dec, ~00:10 · hour 3
+- **Decision:** Two types. They change BMA ข้อ 52 open space (30% vs 10% of land), parking ratios and the PLAN ข้อ 16 use limits (office over 10,000 m² needs a 16 m road or a station within 500 m).
+- **Finding:** In ย.9 at full FAR, OSR needs 4.5% × 7 = 31.5% of the land, which is stricter than both 30% and 10%. So at full FAR the footprint cap is the same for both types; the type switch matters below full FAR and through parking and use limits. A unit test pins this.
+
+## D-012 · Condo parking switch on unit size
+- **When:** 5 Dec, ~00:10 · hour 3
+- **Context:** The BMA ข้อ 84(3) text I read says 1 space per condo unit with no size condition; the candidate's reading of Bangkok practice is 1 per unit only for units ≥ 60 m², otherwise the large-building rule of 1 per 120 m² (ข้อ 84(16)), whichever is higher.
+- **Decision:** Implement the candidate's reading, with average unit size exposed in the UI (default 45 m²), and show the source conflict next to the result.
+- **Status:** Not built in Sprint 1. Scheduled with the concepts in Sprint 2.
+- **Revisit if:** The amending regulation is located and read.
+
+## D-013 · Units
+- **Decision:** Plot area in m² and in rai-ngan-wah (1 rai = 4 ngan = 400 sq wah = 1,600 m²).
+
+## D-014 · Unverified items are "info", never pass/fail
+- **Decision:** EIA thresholds and parking amendments are shown as information until read in the source text.
+
+## D-015 · Road setbacks as bands, neighbour setbacks as round-ended buffers
+- **When:** 5 Dec, ~00:00 · hour 3
+- **Decision:** Road edges (R7 setback, R8 plane, R16 6 m) cut a band of the required depth measured perpendicular to the road line, extended by its own depth past each edge end. Neighbour edges (R11, R16) cut a buffer around the boundary segment with round ends.
+- **Why:** Road rules are measured perpendicular to the road. Neighbour rules are a distance to the boundary, and round ends are what make reflex corners correct; a unit test on an L-shaped plot checks the exact 4 − π m² corner term.
+- **Trade-off / risk:** A road is treated as straight along each edge.
+
+## D-016 · All plot 3D in one Three.js layer
+- **When:** 5 Dec, ~00:00 · hour 3
+- **Decision:** The envelope, floor-plate outlines and (next) concept massing live in a single Three.js custom layer. MapLibre's fill-extrusion is used only for the surrounding city.
+- **Why:** Splitting plot geometry across MapLibre and Three.js depth passes causes z-fighting when orbiting.
+
+## D-017 · Fallback heights for context buildings
+- **Decision:** Height tag, else levels × 3.2 m, else a default by building type (house 7 m, apartments 24 m, office 30 m, other 9 m).
+
+## D-018 · Every facade assumed to have openings
+- **Decision:** BMA ข้อ 54 distances (2 m up to 9 m, 3 m above) apply on all neighbour edges.
+- **Why:** Condos and offices have windows on every face in practice; a blank party wall is a design choice for later.
+
+## D-019 · How "12 m frontage" is measured
+- **Decision:** The longest continuous run of road edges whose road is ≥ 10 m wide (≥ 18 m above 30,000 m²), so a frontage drawn with extra vertices still counts as one side.
+
+## D-020 · Preset plots are illustrative
+- **Decision:** Three presets placed against real OSM road lines (Soi Sukhumvit 55 × Soi Thong Lo 13 corner; L-shape on Soi Thong Lo 25; rectangle on Soi Thong Lo 17), rejected automatically if any other road crosses them. Existing buildings whose centre falls inside the plot are hidden.
+- **Trade-off / risk:** They are not cadastral parcels. The UI says so.
+
+## D-021 · Stack
+- **Decision:** Vite + React + TypeScript, MapLibre GL JS 6 with the OpenFreeMap Positron basemap (no key), Three.js, clipper2-js, Vitest. Static deploy on Vercel.
+- **Why:** No server is needed, so nothing to break at runtime and no secrets.
+
+---
+
+## Assumptions about the domain
+
+| # | Assumption | Why I think it holds | How I'd check it |
+|---|---|---|---|
+| A-1 | The plot boundary on a road edge is the road's right-of-way line | Normal for titled land on a public road | Title deed survey |
+| A-2 | Roads are straight along each plot edge | True for the preset sois | Use real road geometry for the plane |
+| A-3 | The fire road (MR33 ข้อ 3) fits inside the 6 m setback | Typical practice | Draw and check it in Sprint 2 |
+
+## Cut from scope
+
+| Item | Why cut | Would add next with |
+|---|---|---|
+| FAR bonuses (PLAN ข้อ 51 to 57) | Need design inputs | A bonus panel per clause |
+| Zone lookup per plot | No published GIS layer | Digitise the ย.9-19 boundary |
+| Overture heights | Time | DuckDB bake of Overture buildings |
