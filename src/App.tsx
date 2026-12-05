@@ -117,6 +117,7 @@ export default function App() {
   const [focusKey, setFocusKey] = useState(PRESETS[0].id);
   const [view, setView] = useState<View>("envelope");
   const [avgUnit, setAvgUnit] = useState(45);
+  const [inside, setInside] = useState(true);
 
   const origin = useMemo(() => centroid(ring), [ring]);
   const input = useMemo(() => {
@@ -239,6 +240,9 @@ export default function App() {
                 <button key={v} className={view === v ? "on" : ""} onClick={() => setView(v)}>{v === "envelope" ? "Envelope" : `Concept ${v}`}</button>
               ))}
             </div>
+            {view !== "envelope" && (
+              <label className="check"><input type="checkbox" checked={inside} onChange={(e) => setInside(e.target.checked)} /> Show inside: core, basement parking and ramps</label>
+            )}
             {a.concepts.map((c) => (
               <div key={c.concept.id} className={`concept${view === c.concept.id ? " on" : ""}`} onClick={() => setView(c.concept.id)}>
                 <div className="ch">
@@ -321,6 +325,7 @@ export default function App() {
           analysis={analysis}
           analysisOrigin={analysisOrigin}
           view={view}
+          inside={inside}
           mode={mode}
           focusKey={focusKey}
           onRingChange={(r, w) => { setRing(r); setRoadWidths(w); setPresetId("custom"); }}
@@ -332,6 +337,10 @@ export default function App() {
           {view === "envelope" && <span><i className="sw floor" />Floor plates</span>}
           {view === "A" && <><span><i className="sw podium" />Podium</span><span><i className="sw tower" />Tower</span>{analysis?.concepts[0].fire && <span><i className="sw fire" />6 m fire road</span>}</>}
           {view === "B" && <span><i className="sw block" />Low-rise block</span>}
+          {view !== "envelope" && <span><i className="sw core" />Lifts</span>}
+          {view !== "envelope" && <span><i className="sw stair" />Stairs</span>}
+          {view !== "envelope" && inside && <span><i className="sw ramp" />Ramp</span>}
+          {view !== "envelope" && inside && <span><i className="sw bsmt" />Basement</span>}
           <span><i className="sw road" />Road edge</span>
           <span><i className="sw ctx" />Existing buildings</span>
         </div>

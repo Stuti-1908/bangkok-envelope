@@ -22,6 +22,7 @@ export interface MapViewProps {
   analysis: Analysis | null;
   analysisOrigin: LngLat;
   view: View;
+  inside: boolean;
   mode: Mode;
   focusKey: string; // fly to the plot whenever this changes
   onRingChange: (ring: LngLat[], roadWidths: (number | null)[], done: boolean) => void;
@@ -125,7 +126,7 @@ export function MapView(props: MapViewProps) {
       const layer = new EnvelopeLayer();
       map.addLayer(layer);
       layerRef.current = layer;
-      layer.setData(propsRef.current.analysisOrigin, propsRef.current.analysis, propsRef.current.view);
+      layer.setData(propsRef.current.analysisOrigin, propsRef.current.analysis, propsRef.current.view, propsRef.current.inside);
       map.addLayer({ id: "plot-edges", type: "line", source: "plot-edges",
         paint: { "line-color": ["case", ["get", "sel"], "#111", ["get", "road"], "#d9622b", "#3d3a36"], "line-width": ["case", ["get", "sel"], 5, ["get", "road"], 4, 2] } });
       map.addLayer({ id: "plot-edge-labels", type: "symbol", source: "plot-edges",
@@ -233,7 +234,7 @@ export function MapView(props: MapViewProps) {
   };
   useEffect(sync, [props.ring, props.roadWidths, props.selectedEdge, props.hiddenBuildingIds, props.mode]);
   // Plot 3D is rebuilt only when the result or the view changes, not on every edge click.
-  useEffect(() => { layerRef.current?.setData(props.analysisOrigin, props.analysis, props.view); }, [props.analysis, props.analysisOrigin, props.view]);
+  useEffect(() => { layerRef.current?.setData(props.analysisOrigin, props.analysis, props.view, props.inside); }, [props.analysis, props.analysisOrigin, props.view, props.inside]);
 
   useEffect(() => {
     if (props.mode === "draw") {

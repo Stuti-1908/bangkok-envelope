@@ -188,6 +188,18 @@ Legal sources used throughout:
   - Pitch up to 85° so the massing can be seen from street level.
 - **Trade-off / risk:** Telling a mouse wheel from a trackpad is a heuristic (notched wheel deltas vs small pixel deltas), decided once per gesture so a swipe never switches mode halfway. A smooth-scrolling mouse may be read as a trackpad; then the swipe orbits, and pinch or +/- still zoom.
 
+## D-031 · Cores, basement parking and ramps
+- **When:** 5 Dec, ~18:10 · hour 21
+- **Context:** A massing without cores and parking overstates what a plot can hold. I have not read the regulations on fire stairs, lifts or parking ramps, so the sizes below are typical Bangkok practice, written down as assumptions and shown as such in the checklist ("Design assumption (D-031)"). The one rule used is MR33 ข้อ 4, which keeps a high-rise 6 m from the boundary below ground too.
+- **Decision:**
+  - **Core:** 2 fire stairs (2.8 m each) plus lifts (2.6 m each) in a 6 m deep block. Lifts: 1 per 70 condo units or 1 per 4,000 m² of office, at least 2. One row of lifts; if that is too long for the floor, two facing banks. The core must fit inside every floor it serves, so it is placed in their common area, nearest its centre, aligned with the main frontage. It runs from the lowest basement to 3 m above the roof.
+  - **Basement:** 30 m² per parking space (bays plus aisles), 3 m a level, at most 6 levels. High-rise: plot set in 6 m (MR33 ข้อ 4). Low-rise: under the ground floor, since I have no verified basement setback for it. Parking is kept out of the floor area here; whether it counts toward FAR is not verified.
+  - **Ramp:** straight, 6 m two-way, 15% slope (20 m a level), under the ground floor so it does not use up the open space or the fire road, clear of the core by 1 m, as near the main frontage as it fits. Levels alternate direction.
+  - **Generator respects the core:** concept A drops top floors that cannot hold the core, because lifts and stairs have to run the full height. If the core blocks the ramp, the core slides away from the frontage.
+  - **Checks:** "core fits every floor" and "ramp fits" are pass/fail geometry checks on my own layout. Basement size is a note.
+- **View:** "Show inside" (on by default with a concept) turns floors to outlines so the core, basement levels and ramps read through them. Off gives a solid massing for presenting, with only the lift overrun on the roof.
+- **Trade-off / risk:** No travel distance to stairs, no turning radius, no ramp transitions, no parking layout. Every one of these numbers should be confirmed against the regulations or by an architect before they mean anything.
+
 ---
 
 ## Assumptions about the domain

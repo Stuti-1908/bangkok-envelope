@@ -11,6 +11,7 @@ import * as maplibregl from "maplibre-gl";
 import { type CustomLayerInterface, type CustomRenderMethodInput, type Map as MLMap } from "maplibre-gl";
 import type { Analysis } from "../engine/analyze";
 import type { Concept, FireRoad } from "../engine/concepts";
+import { STAIR_W, type Services } from "../engine/services";
 import type { Poly, Ring } from "../engine/geometry/poly";
 import { difference, polysToPaths, toPolys } from "../engine/geometry/poly";
 
@@ -22,6 +23,71 @@ const FLOOR_LINE = 0x1d3f63;
 const CONCEPT_COLORS: Record<string, number> = { podium: 0xcdbfa9, tower: 0xd9875a, block: 0x7f9c78 };
 const SLAB_GAP = 0.25; // visible gap between floors, m
 const FIRE_COLOR = 0xc8453a;
+const CORE_COLOR = 0x46505c;
+const STAIR_COLOR = 0x6f7b88;
+const RAMP_COLOR = 0xe2b842;
+const BASEMENT_COLOR = 0x7d8a99;
+
+/** A closed prism: walls plus top and bottom caps. */
+function prism(ring: Ring, z0: number, z1: number, pos: number[]) {
+  wallsFor(ring, z0, z1, pos);
+  capFor({ outer: ring, holes: [] }, z1, pos);
+  capFor({ outer: ring, holes: [] }, z0, pos);
+}
+
+/** Point at fraction t along a→b. */
+const lerp = (a: [number, number], b: [number, number], t: number): [number, number] => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+
+/**
+ * Core as stairs at both ends and the lift block between; basement levels as
+ * translucent slabs; ramps as sloped yellow slabs, one per level.
+ */
+function serviceMeshes(sv: Services, inside: boolean): THREE.Object3D[] {
+  const out: THREE.Object3D[] = [];
+  const lines: number[] = [];
+  if (sv.core) {
+    const c = sv.core;
+    const [r0, r1, r2, r3] = c.ring;
+    const L = Math.hypot(r1[0] - r0[0], r1[1] - r0[1]);
+    const t = Math.min(0.45, STAIR_W / L);
+    const z0 = inside ? c.z0 : 0;
+    const stairs: number[] = [], lifts: number[] = [];
+    prism([r0, lerp(r0, r1, t), lerp(r3, r2, t), r3], z0, c.z1, stairs);
+    prism([lerp(r0, r1, 1 - t), r1, r2, lerp(r3, r2, 1 - t)], z0, c.z1, stairs);
+    prism([lerp(r0, r1, t), lerp(r0, r1, 1 - t), lerp(r3, r2, 1 - t), lerp(r3, r2, t)], z0, c.z1, lifts);
+    out.push(new THREE.Mesh(geom(stairs), new THREE.MeshLambertMaterial({ color: STAIR_COLOR })));
+    out.push(new THREE.Mesh(geom(lifts), new THREE.MeshLambertMaterial({ color: CORE_COLOR })));
+    ringLines(c.ring, c.z1 + 0.02, lines);
+  }
+  if (inside) {
+    const slabs: number[] = [];
+    for (let k = 1; k <= sv.basement.levels; k++) {
+      const z = -k * 3;
+      for (const p of sv.basement.plate) { capFor(p, z, slabs); ringLines(p.outer, z, lines); }
+    }
+    for (const p of sv.basement.plate) ringLines(p.outer, 0.05, lines);
+    out.push(new THREE.Mesh(geom(slabs), new THREE.MeshLambertMaterial({ color: BASEMENT_COLOR, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false })));
+    const ramp: number[] = [];
+    for (const r of sv.ramps) {
+      const [a, b, c, d] = r.quad; // a, b at the top; c, d at the bottom
+      const T = 0.3;
+      const P = (p: [number, number], z: number) => ramp.push(p[0], p[1], z);
+      // deck
+      P(a, r.zTop); P(b, r.zTop); P(c, r.zBottom); P(a, r.zTop); P(c, r.zBottom); P(d, r.zBottom);
+      // underside
+      P(a, r.zTop - T); P(c, r.zBottom - T); P(b, r.zTop - T); P(a, r.zTop - T); P(d, r.zBottom - T); P(c, r.zBottom - T);
+      // long sides
+      for (const [p, q] of [[b, c], [d, a]] as [[number, number], [number, number]][]) {
+        const zp = p === b || p === a ? r.zTop : r.zBottom, zq = q === b || q === a ? r.zTop : r.zBottom;
+        P(p, zp); P(q, zq); P(q, zq - T); P(p, zp); P(q, zq - T); P(p, zp - T);
+      }
+      lines.push(a[0], a[1], r.zTop + 0.02, b[0], b[1], r.zTop + 0.02);
+    }
+    out.push(new THREE.Mesh(geom(ramp), new THREE.MeshLambertMaterial({ color: RAMP_COLOR, side: THREE.DoubleSide })));
+  }
+  out.push(new THREE.LineSegments(geom(lines), new THREE.LineBasicMaterial({ color: 0x2b2f35, transparent: true, opacity: 0.6 })));
+  return out;
+}
 
 function wallsFor(ring: Ring, z0: number, z1: number, pos: number[]) {
   const n = ring.length;
@@ -57,7 +123,7 @@ function geom(pos: number[]): THREE.BufferGeometry {
 }
 
 /** Solid floors: walls plus top and bottom caps, grouped by part for colour. */
-function conceptMeshes(c: Concept): THREE.Object3D[] {
+function conceptMeshes(c: Concept, inside: boolean): THREE.Object3D[] {
   const byPart = new Map<string, number[]>();
   const lines: number[] = [];
   for (const f of c.floors) {
@@ -74,9 +140,12 @@ function conceptMeshes(c: Concept): THREE.Object3D[] {
   }
   const out: THREE.Object3D[] = [];
   for (const [part, pos] of byPart) {
-    out.push(new THREE.Mesh(geom(pos), new THREE.MeshLambertMaterial({ color: CONCEPT_COLORS[part], side: THREE.DoubleSide })));
+    // "Show inside" turns the floors to glass so the core and ramps read through them.
+    out.push(new THREE.Mesh(geom(pos), new THREE.MeshLambertMaterial({ color: CONCEPT_COLORS[part], side: THREE.DoubleSide,
+      ...(inside ? { transparent: true, opacity: 0.07, depthWrite: false } : {}) })));
   }
-  out.push(new THREE.LineSegments(geom(lines), new THREE.LineBasicMaterial({ color: 0x3d3a36, transparent: true, opacity: 0.55 })));
+  // In the inside view the floor outlines carry the massing, so they get stronger and take the part colour.
+  out.push(new THREE.LineSegments(geom(lines), new THREE.LineBasicMaterial({ color: inside ? 0xa0522d : 0x3d3a36, transparent: true, opacity: inside ? 0.8 : 0.55 })));
   return out;
 }
 
@@ -127,7 +196,7 @@ export class EnvelopeLayer implements CustomLayerInterface {
   }
 
   /** Replace all plot geometry. `origin` is the lng/lat of the analysis frame origin. */
-  setData(origin: [number, number], analysis: Analysis | null, view: View = "envelope") {
+  setData(origin: [number, number], analysis: Analysis | null, view: View = "envelope", inside = false) {
     this.origin = origin;
     for (const c of [...this.content.children]) {
       this.content.remove(c);
@@ -169,7 +238,8 @@ export class EnvelopeLayer implements CustomLayerInterface {
     this.content.add(new THREE.LineSegments(geom(edges), new THREE.LineBasicMaterial({ color: ENVELOPE_COLOR, transparent: true, opacity: ghost ? 0.3 : 0.6 })));
 
     if (concept) {
-      for (const o of conceptMeshes(concept)) this.content.add(o);
+      for (const o of serviceMeshes(check!.services, inside)) this.content.add(o);
+      for (const o of conceptMeshes(concept, inside)) this.content.add(o);
       if (check?.fire) for (const o of fireMeshes(check.fire)) this.content.add(o);
     } else {
       const floorLines: number[] = [];

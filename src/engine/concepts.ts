@@ -10,6 +10,7 @@ import { Paths64 } from "clipper2-js";
 import { plateAt, type PlotInput, type Regime } from "./envelope";
 import { type Poly, fromPath, edgeBand, segmentBuffer, intersect, pathsArea, polysToPaths, shrink, shrinkToArea, toPolys, union, difference, ringArea } from "./geometry/poly";
 import { longestFrontage } from "./access";
+import { layoutServices, RAMP_SLOPE, RAMP_W, SQM_PER_CAR, type Services } from "./services";
 import {
   ACCESS_LARGE_GFA_SQM, ACCESS_LARGE_MIN_ROAD_M, ACCESS_MIN_FRONTAGE_M, ACCESS_MIN_ROAD_M, CITE,
   EXTRA_LARGE_AREA_SQM, FAR_MAX, HIGH_RISE_HEIGHT_M, NET_TO_GROSS, OFFICE_LARGE_MIN_ROAD_M, OFFICE_LARGE_SQM,
@@ -163,6 +164,32 @@ export function fireRoad(plot: PlotInput, footprint: Paths64): FireRoad {
   return { ring, access, outside };
 }
 
+/**
+ * Generator side: drop top floors that are too small or too thin to hold the
+ * core (lifts and stairs must run the full height). The checker re-tests the
+ * result on its own.
+ */
+export function trimForCore(c: Concept, ctx: ConceptContext, avgUnitSqm: number): Concept {
+  let floors = c.floors;
+  for (let guard = 0; guard < 80 && floors.length > 1; guard++) {
+    const gfa = floors.reduce((t, f) => t + f.area, 0);
+    const units = ctx.buildingType === "condo" ? Math.floor((gfa * NET_TO_GROSS) / avgUnitSqm) : 0;
+    const height = floors[floors.length - 1].z1;
+    const isHigh = height >= HIGH_RISE_HEIGHT_M || gfa >= EXTRA_LARGE_AREA_SQM;
+    const sv = layoutServices({ plot: ctx.plot, floors, isHighRise: isHigh, buildingType: ctx.buildingType, units, gfa,
+      parkingSpaces: parkingRequired(ctx.buildingType, gfa, units, avgUnitSqm).spaces });
+    if (!sv.core || sv.core.fits) break;
+    floors = floors.slice(0, -1);
+  }
+  if (floors === c.floors) return c;
+  const gfa = floors.reduce((t, f) => t + f.area, 0);
+  const towerFloors = floors.filter((f) => f.part === "tower").length;
+  return {
+    ...c, floors, gfa, height: floors[floors.length - 1].z1,
+    summary: c.id === "A" ? `${Math.min(PODIUM_FLOORS, floors.length)}-floor podium, ${towerFloors}-floor tower set ${TOWER_INSET_M} m in from the podium edge` : c.summary,
+  };
+}
+
 export type Status = "pass" | "fail" | "info";
 export interface CheckRow { id: string; title: string; source: string; status: Status; value: string; note?: string }
 
@@ -176,6 +203,7 @@ export interface ConceptCheck {
   units: number;
   parking: { spaces: number; basis: string };
   fire: FireRoad | null; // laid out only when MR 33 applies
+  services: Services;
 }
 
 const fmt = (n: number, d = 0) => n.toLocaleString("en-US", { maximumFractionDigits: d, minimumFractionDigits: d });
@@ -238,7 +266,19 @@ export function checkConcept(c: Concept, ctx: ConceptContext, avgUnitSqm: number
   }
   rows.push({ ...CITE.R18, status: "info", value: `${fmt(parking.spaces)} spaces (${parking.basis})${buildingType === "condo" ? `, about ${fmt(units)} units` : ""}`,
     note: buildingType === "condo" ? "Unit count assumes 75% of GFA is sellable. Source conflict on the 60 m² condition, see D-012" : undefined });
+  const services = layoutServices({ plot, floors: c.floors, isHighRise, buildingType, units, gfa, parkingSpaces: parking.spaces });
+  const sv = services;
+  const ASSUMED = "Design assumption (D-031)";
+  if (sv.core) rows.push({ id: "CORE", title: "Core: lifts and fire stairs", source: ASSUMED, status: sv.core.fits ? "pass" : "fail",
+    value: `${sv.core.lifts} lifts + ${sv.core.stairs} stairs, ${fmt(sv.core.area)} m² a floor (${fmt((100 * sv.core.area) / Math.max(1, Math.min(...c.floors.map((f) => f.area))), 0)}% of the smallest floor)${sv.core.fits ? ", fits every floor" : ", does not fit the upper floors"}`,
+    note: "Sizes are typical practice, not a regulation: lift count and stair rules not verified" });
+  rows.push({ id: "BSMT", title: "Basement parking", source: ASSUMED + (isHighRise ? " + MR33 ข้อ 4" : ""), status: "info",
+    value: sv.basement.levels ? `${sv.basement.levels} level${sv.basement.levels > 1 ? "s" : ""}, ${fmt(sv.basement.needed)} m² for ${fmt(parking.spaces)} spaces at ${SQM_PER_CAR} m² each` : "none needed",
+    note: sv.basement.levels ? (isHighRise ? "Kept 6 m from the boundary below ground (MR33 ข้อ 4). " : "Kept under the ground floor. ") + "Not counted in floor area here" : undefined });
+  if (sv.basement.levels) rows.push({ id: "RAMP", title: "Car ramp", source: ASSUMED, status: sv.rampFits ? "pass" : "fail",
+    value: sv.rampFits ? `${RAMP_W} m two-way at ${RAMP_SLOPE * 100}%, ${fmt(3 / RAMP_SLOPE)} m a level, inside the ground floor clear of the core` : "no room for a straight ramp under the ground floor",
+    note: "Ramp width and slope not verified against the parking regulation" });
   if (buildingType === "condo") rows.push({ ...CITE.EIA, status: "info", value: units >= 80 || gfa >= 4000 ? "likely required (80+ units or 4,000+ m²)" : "likely not required", note: "Threshold not verified against the notification" });
 
-  return { concept: c, rows, passes: rows.every((r) => r.status !== "fail"), isHighRise, footprint, openSpace, units, parking, fire };
+  return { concept: c, rows, passes: rows.every((r) => r.status !== "fail"), isHighRise, footprint, openSpace, units, parking, fire, services };
 }

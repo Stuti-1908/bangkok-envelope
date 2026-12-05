@@ -4,7 +4,7 @@ import { makeFrame } from "./projection";
 import { heightPlaneSetback, neighbourSetback, roadSetbackFromBoundary } from "./rules/ya9";
 import { computeEnvelope, plateAt, type PlotInput } from "./envelope";
 import { analyze, longestFrontage } from "./analyze";
-import { pathsArea, shrink, shrinkToArea, toPaths } from "./geometry/poly";
+import { difference, intersect, pathsArea, polysToPaths, shrink, shrinkToArea, toPaths } from "./geometry/poly";
 
 // 40 m wide (x) by 30 m deep (y); edge 0 is the south edge.
 const rect = (south: number | null): PlotInput => ({
@@ -211,5 +211,56 @@ describe("fire road (MR33 ข้อ 3)", () => {
     const a = analyze({ plot: { ring: [[0, 0], [60, 0], [60, 50], [0, 50]], roadWidths: [7, null, null, null] }, buildingType: "condo", floorHeight: 3, regime: "auto" });
     expect(a.concepts[1].fire).toBeNull();
     expect(a.concepts[1].rows.find((r) => r.id === "R15")?.status).toBe("pass");
+  });
+});
+
+describe("cores, basements and ramps (D-031)", () => {
+  const plot = (w: number): PlotInput => ({ ring: [[0, 0], [60, 0], [60, 50], [0, 50]], roadWidths: [w, null, null, null] });
+
+  it("puts a core inside every floor of the tower and a ramp under the ground floor", () => {
+    const A = analyze({ plot: plot(18), buildingType: "condo", floorHeight: 3, regime: "auto" }).concepts[0];
+    const s = A.services;
+    expect(s.core?.fits).toBe(true);
+    for (const f of A.concept.floors) {
+      const out = pathsArea(difference(toPaths([s.core!.ring]), polysToPaths(f.polys)));
+      expect(out).toBeLessThan(0.05);
+    }
+    expect(s.core!.z1).toBeGreaterThan(A.concept.height);
+    expect(s.basement.levels).toBeGreaterThan(0);
+    expect(s.basement.levels * s.basement.area).toBeGreaterThanOrEqual(s.basement.needed);
+    expect(s.rampFits).toBe(true);
+    expect(s.ramps).toHaveLength(s.basement.levels);
+    // ramp sits under the ground floor and clear of the core
+    const ramp = toPaths([s.ramps[0].quad]);
+    expect(pathsArea(difference(ramp, polysToPaths(A.concept.floors[0].polys)))).toBeLessThan(0.05);
+    expect(pathsArea(intersect(ramp, toPaths([s.core!.ring])))).toBeLessThan(0.05);
+  });
+
+  it("keeps a high-rise basement 6 m from the boundary (MR33 ข้อ 4)", () => {
+    const A = analyze({ plot: plot(18), buildingType: "condo", floorHeight: 3, regime: "auto" }).concepts[0];
+    expect(A.services.basement.area).toBeCloseTo(48 * 38, 0);
+  });
+
+  it("the 7 m soi results still hold with services added", () => {
+    const [A, B] = analyze({ plot: plot(7), buildingType: "condo", floorHeight: 3, regime: "auto" }).concepts;
+    expect(A.passes).toBe(false);
+    expect(B.passes).toBe(true);
+    expect(B.services.core?.fits).toBe(true);
+  });
+
+  it("stays fast on a big plot", () => {
+    const big: PlotInput = { ring: [[0, 0], [150, 0], [150, 120], [0, 120]], roadWidths: [30, null, null, null] };
+    const t0 = performance.now();
+    analyze({ plot: big, buildingType: "condo", floorHeight: 3, regime: "auto" });
+    expect(performance.now() - t0).toBeLessThan(1500);
+  });
+});
+
+describe("generator respects the core", () => {
+  it("drops top floors too thin for the core, and slides the core so the ramp fits", () => {
+    const A = analyze({ plot: rect(18), buildingType: "condo", floorHeight: 3, regime: "auto" }).concepts[0];
+    expect(A.services.core?.fits).toBe(true);
+    expect(A.services.rampFits).toBe(true);
+    expect(A.rows.find((r) => r.id === "CORE")?.status).toBe("pass");
   });
 });

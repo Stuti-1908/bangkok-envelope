@@ -5,7 +5,7 @@
 import { computeEnvelope, ensureCCWWithWidths, floorStack, type Envelope, type FloorStack, type PlotInput, type Regime } from "./envelope";
 import { ringArea } from "./geometry/poly";
 import { longestFrontage } from "./access";
-import { checkConcept, conceptA, conceptB, type ConceptCheck } from "./concepts";
+import { checkConcept, conceptA, conceptB, trimForCore, type ConceptCheck } from "./concepts";
 import {
   ACCESS_LARGE_GFA_SQM, ACCESS_LARGE_MIN_ROAD_M, ACCESS_MIN_FRONTAGE_M, ACCESS_MIN_ROAD_M, CITE,
   EXTRA_LARGE_AREA_SQM, FAR_MAX, HIGH_RISE_HEIGHT_M, OSR_MIN, PERMEABLE_SHARE_OF_OPEN_SPACE,
@@ -106,7 +106,7 @@ export function analyze(input: AnalyzeInput): Analysis {
 
   const ctx = { plot, buildingType: input.buildingType, floorHeight: input.floorHeight, maxFootprint };
   const unit = input.avgUnitSqm ?? 45;
-  const concepts = [conceptA(ctx), conceptB(ctx)].map((c) => checkConcept(c, ctx, unit));
+  const concepts = [conceptA(ctx), conceptB(ctx)].map((c) => checkConcept(trimForCore(c, ctx, unit), ctx, unit));
 
   return {
     plotArea: A, regime, concepts,
