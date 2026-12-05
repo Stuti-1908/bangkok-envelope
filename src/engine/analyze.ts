@@ -48,6 +48,22 @@ export interface Analysis {
   bindingConstraint: string;
   rules: RuleRow[];
   concepts: ConceptCheck[];
+  /** Plain-language problems with the drawn plot itself. */
+  warnings: string[];
+}
+
+function segsCross(a: [number, number], b: [number, number], c: [number, number], d: [number, number]): boolean {
+  const o = (p: [number, number], q: [number, number], r: [number, number]) => Math.sign((q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]));
+  return o(a, b, c) * o(a, b, d) < 0 && o(c, d, a) * o(c, d, b) < 0;
+}
+/** True when two edges that do not share a corner cross each other. */
+export function selfIntersects(ring: [number, number][]): boolean {
+  const n = ring.length;
+  for (let i = 0; i < n; i++) for (let j = i + 2; j < n; j++) {
+    if (i === 0 && j === n - 1) continue;
+    if (segsCross(ring[i], ring[(i + 1) % n], ring[j], ring[(j + 1) % n])) return true;
+  }
+  return false;
 }
 
 const fmt = (n: number, d = 0) => n.toLocaleString("en-US", { maximumFractionDigits: d, minimumFractionDigits: d });
@@ -108,8 +124,15 @@ export function analyze(input: AnalyzeInput): Analysis {
   const unit = input.avgUnitSqm ?? 45;
   const concepts = [conceptA(ctx), conceptB(ctx)].map((c) => checkConcept(trimForCore(c, ctx, unit), ctx, unit));
 
+  const warnings: string[] = [];
+  if (selfIntersects(input.plot.ring as [number, number][])) warnings.push("The plot outline crosses itself, so its area and setbacks are not meaningful. Drag a corner to untangle it, or draw the plot again.");
+  if (A < 1) warnings.push("The plot has almost no area. Draw at least three corners that are not in a line.");
+  else if (!floors.floors.length) warnings.push(`Nothing can be built: after the road and boundary setbacks this ${fmt(A)} m² plot has no floor plate left. Try a larger plot or check the road edges.`);
+  else if (concepts.every((c) => !c.concept.floors.length)) warnings.push(`No concept fits: the largest floor plate left after setbacks is ${fmt(Math.max(...floors.floors.map((f) => f.area)))} m², too small for a usable floor with a core. Try a larger plot.`);
+  if (!roadWs.length) warnings.push("No edge is marked as a public road. Mark the road edge in the Edges table.");
+
   return {
-    plotArea: A, regime, concepts,
+    plotArea: A, regime, concepts, warnings,
     access: { frontage: f10.length, roadWidth: f10.width, ok: accessOk, okLarge: accessOkLarge },
     maxGfaByFar, minOpenSpaceLand, minOpenSpaceAtMaxGfa, maxFootprint,
     envelope, floors, envelopeGfa, achievableGfa, bindingConstraint, rules,

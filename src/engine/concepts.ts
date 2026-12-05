@@ -10,7 +10,7 @@ import { Paths64 } from "clipper2-js";
 import { plateAt, type PlotInput, type Regime } from "./envelope";
 import { type Poly, fromPath, edgeBand, segmentBuffer, intersect, pathsArea, polysToPaths, shrink, shrinkToArea, toPolys, union, difference, ringArea } from "./geometry/poly";
 import { longestFrontage } from "./access";
-import { layoutServices, RAMP_SLOPE, RAMP_W, SQM_PER_CAR, type Services } from "./services";
+import { layoutServices, RAMP_SLOPE, RAMP_W, MAX_BASEMENT_LEVELS, BASEMENT_LEVEL_M, type Services } from "./services";
 import {
   ACCESS_LARGE_GFA_SQM, ACCESS_LARGE_MIN_ROAD_M, ACCESS_MIN_FRONTAGE_M, ACCESS_MIN_ROAD_M, CITE,
   EXTRA_LARGE_AREA_SQM, FAR_MAX, HIGH_RISE_HEIGHT_M, NET_TO_GROSS, OFFICE_LARGE_MIN_ROAD_M, OFFICE_LARGE_SQM,
@@ -241,7 +241,9 @@ export function checkConcept(c: Concept, ctx: ConceptContext, avgUnitSqm: number
   const units = buildingType === "condo" ? Math.floor((gfa * NET_TO_GROSS) / avgUnitSqm) : 0;
   const parking = parkingRequired(buildingType, gfa, units, avgUnitSqm);
 
-  const rows: CheckRow[] = [
+  const rows: CheckRow[] = [];
+  if (!c.floors.length) rows.push({ id: "NONE", title: "Buildable floors", source: "Envelope", status: "fail", value: "no usable floor fits inside the setbacks on this plot" });
+  rows.push(
     { ...CITE.R1, status: gfa <= FAR_MAX * A + 1e-6 ? "pass" : "fail", value: `${fmt(gfa)} of ${fmt(FAR_MAX * A)} m² (FAR ${fmt(gfa / A, 2)})` },
     { ...CITE.ENV, status: worst <= 0.5 ? "pass" : "fail", value: worst <= 0.5 ? `all ${c.floors.length} floors inside their allowed plate` : `floor ${worstFloor} is ${fmt(worst, 1)} m² outside` },
     { ...CITE.R6, status: openSpace + 1e-6 >= share * A ? "pass" : "fail", value: `${fmt(openSpace)} m² uncovered, needs ${fmt(share * A)} m² (${share * 100}%)` },
@@ -251,7 +253,7 @@ export function checkConcept(c: Concept, ctx: ConceptContext, avgUnitSqm: number
     { ...CITE.R14, status: !isHighRise ? "pass" : accessOk ? "pass" : "fail",
       value: !isHighRise ? "not required below MR 33 thresholds" : `${fmt(access.length, 1)} m frontage on roads ≥ ${needsLarge ? 18 : 10} m, needs 12 m`,
       note: isHighRise && !accessOk ? `This plot's widest road is ${widest} m` : undefined },
-  ];
+  );
   const fire = isHighRise && fpPaths.length ? fireRoad(plot, fpPaths) : null;
   rows.push(fire
     ? { ...CITE.R15, status: fire.outside <= 0.5 ? "pass" : "fail",
@@ -272,12 +274,19 @@ export function checkConcept(c: Concept, ctx: ConceptContext, avgUnitSqm: number
   if (sv.core) rows.push({ id: "CORE", title: "Core: lifts and fire stairs", source: ASSUMED, status: sv.core.fits ? "pass" : "fail",
     value: `${sv.core.lifts} lifts + ${sv.core.stairs} stairs, ${fmt(sv.core.area)} m² a floor (${fmt((100 * sv.core.area) / Math.max(1, Math.min(...c.floors.map((f) => f.area))), 0)}% of the smallest floor)${sv.core.fits ? ", fits every floor" : ", does not fit the upper floors"}`,
     note: "Sizes are typical practice, not a regulation: lift count and stair rules not verified" });
-  rows.push({ id: "BSMT", title: "Basement parking", source: ASSUMED + (isHighRise ? " + MR33 ข้อ 4" : ""), status: "info",
-    value: sv.basement.levels ? `${sv.basement.levels} level${sv.basement.levels > 1 ? "s" : ""}, ${fmt(sv.basement.needed)} m² for ${fmt(parking.spaces)} spaces at ${SQM_PER_CAR} m² each` : "none needed",
-    note: sv.basement.levels ? (isHighRise ? "Kept 6 m from the boundary below ground (MR33 ข้อ 4). " : "Kept under the ground floor. ") + "Not counted in floor area here" : undefined });
-  if (sv.basement.levels) rows.push({ id: "RAMP", title: "Car ramp", source: ASSUMED, status: sv.rampFits ? "pass" : "fail",
-    value: sv.rampFits ? `${RAMP_W} m two-way at ${RAMP_SLOPE * 100}%, ${fmt(3 / RAMP_SLOPE)} m a level, inside the ground floor clear of the core` : "no room for a straight ramp under the ground floor",
-    note: "Ramp width and slope not verified against the parking regulation" });
+  const pk = sv.parking;
+  const bLevels = sv.basement.levels;
+  const bArea = bLevels * sv.basement.area;
+  rows.push({ id: "BSMT", title: "Basement parking", source: "BMA 2544 ข้อ 86, 88" + (isHighRise ? " + MR33 ข้อ 4" : ""), status: !bLevels && parking.spaces ? "fail" : pk.fits ? "pass" : "fail",
+    value: !parking.spaces ? "none needed"
+      : pk.perLevel ? `${fmt(pk.perLevel)} bays a level × ${bLevels} level${bLevels > 1 ? "s" : ""} = ${fmt(pk.capacity)}, needs ${fmt(parking.spaces)}` : "no room for a 2.4 × 5 m bay off a 6 m aisle",
+    note: (pk.perLevel && !pk.fits ? `Would need more than ${MAX_BASEMENT_LEVELS} levels. ` : "") + "Bays 2.4 × 5 m at 90° to 6 m aisles, drawn on the map. " + (isHighRise ? "Kept 6 m from the boundary below ground (MR33 ข้อ 4). " : "Kept under the ground floor (assumption). ") + "Aisle links, turning and columns not checked" });
+  if (parking.spaces) rows.push({ id: "FARB", title: "Floor area if basements count", source: "PLAN ข้อ 3, ข้อ 54", status: "info",
+    value: `${fmt(gfa + bArea)} m² (FAR ${fmt((gfa + bArea) / A, 2)}) with ${fmt(bArea)} m² of basement`,
+    note: "PLAN counts the floor area of every floor and only exempts extra public parking near rail stations (ข้อ 54). Whether basements or required parking count is not settled by the texts I read; not verified" });
+  if (bLevels) rows.push({ id: "RAMP", title: "Car ramp", source: "BMA 2544 ข้อ 99 + D-031", status: sv.rampFits ? "pass" : "fail",
+    value: sv.rampFits ? `${RAMP_W} m two-way, straight at ${RAMP_SLOPE * 100}% (max 15%), ${BASEMENT_LEVEL_M} m rise a flight (max 5 m), inside the ground floor clear of the core` : "no room for a straight ramp under the ground floor",
+    note: "Slope and rise per flight from BMA ข้อ 99. Ramp width is not stated there; 6 m matches the two-way entrance width in ข้อ 88 (assumption)" });
   if (buildingType === "condo") rows.push({ ...CITE.EIA, status: "info", value: units >= 80 || gfa >= 4000 ? "likely required (80+ units or 4,000+ m²)" : "likely not required", note: "Threshold not verified against the notification" });
 
   return { concept: c, rows, passes: rows.every((r) => r.status !== "fail"), isHighRise, footprint, openSpace, units, parking, fire, services };

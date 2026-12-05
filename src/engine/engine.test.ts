@@ -264,3 +264,66 @@ describe("generator respects the core", () => {
     expect(A.rows.find((r) => r.id === "CORE")?.status).toBe("pass");
   });
 });
+
+describe("try to break it", () => {
+  const run = (ring: [number, number][], roadWidths: (number | null)[], buildingType: "condo" | "office" = "condo") =>
+    analyze({ plot: { ring, roadWidths }, buildingType, floorHeight: 3, regime: "auto" });
+  const finite = (a: unknown) => !JSON.stringify(a, (_k, v) => (typeof v === "number" && !Number.isFinite(v) ? "BAD" : v)).includes("BAD");
+
+  it("a 10 × 10 m plot: setbacks leave nothing, no NaN, concepts fail cleanly", () => {
+    const a = run([[0, 0], [10, 0], [10, 10], [0, 10]], [10, null, null, null]);
+    expect(finite(a)).toBe(true);
+    expect(a.achievableGfa).toBeGreaterThanOrEqual(0);
+    for (const c of a.concepts) { expect(c.passes).toBe(false); expect(c.rows[0].id).toBe("NONE"); }
+    expect(a.warnings.join(" ")).toMatch(/No concept fits|Nothing can be built/);
+  });
+
+  it("a self-intersecting bow-tie does not throw and returns finite numbers", () => {
+    const a = run([[0, 0], [40, 30], [40, 0], [0, 30]], [10, null, null, null]);
+    expect(finite(a)).toBe(true);
+    expect(a.warnings.join(" ")).toMatch(/crosses itself/);
+  });
+
+  it("a 4 × 4 m plot leaves no plate at all and says so", () => {
+    const a = run([[0, 0], [4, 0], [4, 4], [0, 4]], [10, null, null, null]);
+    expect(finite(a)).toBe(true);
+    expect(a.concepts.every((c) => !c.passes)).toBe(true);
+    expect(a.warnings.length).toBeGreaterThan(0);
+  });
+
+  it("degenerate input: three points on a line, and repeated corners", () => {
+    expect(finite(run([[0, 0], [20, 0], [40, 0]], [10, null, null]))).toBe(true);
+    expect(finite(run([[0, 0], [0, 0], [40, 0], [40, 30], [0, 30]], [10, null, 10, null, null]))).toBe(true);
+  });
+
+  it("MR33 frontage flips from pass to fail just under 12 m", () => {
+    // Corner plot: 12 m (then 11.9 m) on a 10 m road, the long side on a 6 m soi.
+    const plot = (f: number) => run([[0, 0], [f, 0], [f, 60], [0, 60]], [10, null, null, 6]);
+    expect(plot(12).access.ok).toBe(true);
+    expect(plot(11.9).access.ok).toBe(false);
+    const hi = (f: number) => plot(f).concepts.find((c) => c.isHighRise)?.rows.find((r) => r.id === "R14")?.status;
+    expect(hi(11.9) ?? "fail").not.toBe("pass");
+  });
+
+  it("an office over 10,000 m² on a 10 m road fails R5 (needs 16 m)", () => {
+    const a = run([[0, 0], [60, 0], [60, 50], [0, 50]], [10, null, null, null], "office");
+    const big = a.concepts.find((c) => c.concept.gfa > 10000)!;
+    expect(big.rows.find((r) => r.id === "R5")!.status).toBe("fail");
+    const ok = run([[0, 0], [60, 0], [60, 50], [0, 50]], [16, null, null, null], "office").concepts.find((c) => c.concept.gfa > 10000)!;
+    expect(ok.rows.find((r) => r.id === "R5")!.status).toBe("pass");
+  });
+
+  it("parking bays are 2.4 × 5 m, inside the basement, clear of the core and ramp", () => {
+    const c = run([[0, 0], [60, 0], [60, 50], [0, 50]], [18, null, null, null]).concepts[0];
+    const p = c.services.parking;
+    expect(p.perLevel).toBeGreaterThan(30);
+    expect(p.capacity).toBeGreaterThanOrEqual(c.parking.spaces);
+    const plate = polysToPaths(c.services.basement.plate);
+    for (const b of p.bays) {
+      const ab = Math.hypot(b[1][0] - b[0][0], b[1][1] - b[0][1]), bc = Math.hypot(b[2][0] - b[1][0], b[2][1] - b[1][1]);
+      expect([ab, bc].sort((x, y) => x - y)).toEqual([expect.closeTo(2.4, 6), expect.closeTo(5, 6)]);
+      expect(pathsArea(difference(toPaths([b]), plate))).toBeLessThan(0.05);
+      expect(pathsArea(intersect(toPaths([b]), toPaths([c.services.core!.ring])))).toBeLessThan(0.05);
+    }
+  });
+});

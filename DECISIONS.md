@@ -198,7 +198,30 @@ Legal sources used throughout:
   - **Generator respects the core:** concept A drops top floors that cannot hold the core, because lifts and stairs have to run the full height. If the core blocks the ramp, the core slides away from the frontage.
   - **Checks:** "core fits every floor" and "ramp fits" are pass/fail geometry checks on my own layout. Basement size is a note.
 - **View:** "Show inside" (on by default with a concept) turns floors to outlines so the core, basement levels and ramps read through them. Off gives a solid massing for presenting, with only the lift overrun on the roof.
-- **Trade-off / risk:** No travel distance to stairs, no turning radius, no ramp transitions, no parking layout. Every one of these numbers should be confirmed against the regulations or by an architect before they mean anything.
+- **Trade-off / risk:** No travel distance to stairs, no turning radius, no ramp transitions. Every one of these numbers should be confirmed against the regulations or by an architect before they mean anything. Parking layout, ramp slope and what the texts say about FAR were checked later, see D-032.
+
+## D-032 · Parking layout, and what the texts say about ramps and FAR
+- **When:** 5 Dec, ~19:00 · hour 22
+- **Context:** The basement was sized at 30 m² a car. Before freezing the code I went back to the two texts already in hand (PLAN B.E. 2556 from the gazette, BMA 2544 consolidated text) to check ramps, bays and whether basements count toward FAR.
+- **What BMA 2544 says (verified):**
+  - ข้อ 86: a bay at 90° to the aisle is at least 2.40 × 5 m (parallel 2.40 × 6 m, angled 2.40 × 5.50 m).
+  - ข้อ 88: a vehicle entrance is at least 6 m two-way (3.50 m one-way); the aisle is at least 6 m when bays are at more than 60°.
+  - ข้อ 99: a car ramp between floors is at most 15% steep, and a flight rising more than 5 m needs a 6 m landing. A curved ramp needs a 6 m inner radius and at most 12%.
+  - ข้อ 94: a basement car park needs ventilation that changes the air in 15 minutes (not modelled).
+- **What the texts do not say:** a width for the ramp itself. The 6 m two-way ramp stays an assumption, matched to the ข้อ 88 entrance width.
+- **FAR (PLAN ข้อ 3, ข้อ 54):** FAR is the floor area of every floor of every building over the land. The plan exempts only extra public parking near listed rail stations (ข้อ 54, a bonus). Neither text says whether basements or required parking are left out of "floor area"; that definition sits in the Building Control Act or a ministerial regulation I have not read. Not verified.
+- **Decision:**
+  - Parking is laid out, not estimated: 2.40 × 5 m bays either side of 6 m aisles, along the main frontage, clear of the core (plus 1 m) and the ramp. A bay counts only if the aisle in front of it is clear. A few grid offsets are tried and the best count wins. The same layout repeats on every level; levels = spaces needed / bays a level, at most 6.
+  - The basement row is now pass/fail on that count (BMA ข้อ 86, 88). The ramp row cites ข้อ 99 for slope and rise; width is marked as an assumption.
+  - The concepts still keep basements out of FAR, but a new note row, "Floor area if basements count", shows the total and the FAR with them, so a reader can see the risk.
+- **Finding:** at 50 bays on the 60 × 50 m corner basement (about 36 m² a bay with aisles), the old 30 m² guess was optimistic. Small plots now fail honestly: on 40 × 30 m, concept A fits 4 bays a level and cannot park its units in 6 levels.
+- **Trade-off / risk:** no aisle connections between modules, no turning space at aisle ends, no columns, no ramp transitions. The layout shows capacity, not a design.
+
+## D-033 · Layout for a first look, and the break-it pass
+- **When:** 5 Dec, ~19:10 · hour 22
+- **Context:** On a 1366 × 768 laptop the concepts and checks sat below the fold, and the legend could run into the attribution.
+- **Decision:** concepts and checks move to a collapsible right-hand panel over the map; only the selected concept shows its full checklist, the other shows its pass/fail and any failing rows. Floor-to-floor and unit size fold into an "Assumptions" row. Fit frames the building in the part of the map the panel leaves visible. On narrow screens everything stacks: map, concepts, then the inputs.
+- **Break-it tests added:** a 10 × 10 m plot (envelope exists but no concept fits, both fail with a "Buildable floors" row and a warning), a 4 × 4 m plot, a bow-tie outline (warning: the outline crosses itself), collinear and repeated corners, frontage at 12 m vs 11.9 m (MR33 access flips from pass to fail), an office over 10,000 m² on a 10 m road (R5 fails, passes on 16 m), and bay geometry. Every analysis result is checked to hold only finite numbers.
 
 ---
 

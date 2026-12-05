@@ -195,7 +195,10 @@ export function installCamera(map: MLMap, getPivot: () => LngLat | null, onSpinC
     const zoom = Math.max(15.5, Math.min(19.5, Math.log2((mPerPxAtZ0 * h * 0.5) / span)));
     // Push the plot below the middle so a tall building rises into the frame.
     const lift = Math.min(h * 0.3, (height * Math.sin(rad)) / ((mPerPxAtZ0 / 2 ** zoom) * 2.2));
-    map.easeTo({ center: piv, zoom, pitch, bearing: opts.bearing ?? map.getBearing(), offset: [0, lift], duration: 800 });
+    // Keep the building in the part of the map not covered by the concepts panel.
+    // (360 px panel + 56 px for the zoom buttons, desktop layout only; see styles.css .cpanel)
+    const cover = window.innerWidth > 860 ? 416 : 0;
+    map.easeTo({ center: piv, zoom, pitch, bearing: opts.bearing ?? map.getBearing(), offset: [-cover / 2, lift], duration: 800 });
   };
 
   return {

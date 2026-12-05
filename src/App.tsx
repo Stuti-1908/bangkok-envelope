@@ -118,6 +118,7 @@ export default function App() {
   const [view, setView] = useState<View>("envelope");
   const [avgUnit, setAvgUnit] = useState(45);
   const [inside, setInside] = useState(true);
+  const [conceptsOpen, setConceptsOpen] = useState(true);
 
   const origin = useMemo(() => centroid(ring), [ring]);
   const input = useMemo(() => {
@@ -207,16 +208,21 @@ export default function App() {
               <button key={r} className={regime === r ? "on" : ""} onClick={() => setRegime(r)}>{r === "auto" ? "Auto" : r === "low" ? "Low-rise < 23 m" : "High-rise"}</button>
             ))}
           </div>
+          <details className="assume">
+            <summary>Assumptions <span>{floorHeight} m floor to floor{buildingType === "condo" ? `, ${avgUnit} m² units` : ""}</span></summary>
           <label className="field">Floor to floor (m)
-            <input type="number" min={2.6} max={6} step={0.1} value={floorHeight} onChange={(e) => setFloorHeight(Math.min(6, Math.max(2.6, Number(e.target.value) || 3)))} />
-          </label>
-          {buildingType === "condo" && (
-            <label className="field">Average unit size (m²)
-              <input type="number" min={20} max={300} step={1} value={avgUnit} onChange={(e) => setAvgUnit(Math.min(300, Math.max(20, Number(e.target.value) || 45)))} />
+              <input type="number" min={2.6} max={6} step={0.1} value={floorHeight} onChange={(e) => setFloorHeight(Math.min(6, Math.max(2.6, Number(e.target.value) || 3)))} />
             </label>
-          )}
-          {buildingType === "condo" && <p className="hint">Sets the unit count, and so the parking rule: 60 m² and up is one space per unit, smaller units park at one space per 120 m².</p>}
+            {buildingType === "condo" && (
+              <label className="field">Average unit size (m²)
+                <input type="number" min={20} max={300} step={1} value={avgUnit} onChange={(e) => setAvgUnit(Math.min(300, Math.max(20, Number(e.target.value) || 45)))} />
+              </label>
+            )}
+            {buildingType === "condo" && <p className="hint">Sets the unit count, and so the parking rule: 60 m² and up is one space per unit, smaller units park at one space per 120 m².</p>}
+          </details>
         </section>
+
+        {a && a.warnings.length > 0 && <div className="warn">{a.warnings.map((w) => <p key={w}>{w}</p>)}</div>}
 
         {a && (
           <section>
@@ -229,45 +235,6 @@ export default function App() {
               <div><label>Footprint cap</label><b>{fmt(a.maxFootprint)} m²</b><small>{fmt((100 * a.maxFootprint) / a.plotArea, 1)}% of plot</small></div>
               <div className="wide"><label>Buildable floor area</label><b>{fmt(a.achievableGfa)} m²</b><small>limited by {a.bindingConstraint}</small></div>
             </div>
-          </section>
-        )}
-
-        {a && (
-          <section>
-            <h2>Concepts</h2>
-            <div className="seg">
-              {(["envelope", "A", "B"] as const).map((v) => (
-                <button key={v} className={view === v ? "on" : ""} onClick={() => setView(v)}>{v === "envelope" ? "Envelope" : `Concept ${v}`}</button>
-              ))}
-            </div>
-            {view !== "envelope" && (
-              <label className="check"><input type="checkbox" checked={inside} onChange={(e) => setInside(e.target.checked)} /> Show inside: core, basement parking and ramps</label>
-            )}
-            {a.concepts.map((c) => (
-              <div key={c.concept.id} className={`concept${view === c.concept.id ? " on" : ""}`} onClick={() => setView(c.concept.id)}>
-                <div className="ch">
-                  <b>{c.concept.id}. {c.concept.name}</b>
-                  <span className={`pill ${c.passes ? "pass" : "fail"}`}>{c.passes ? "passes" : "fails"}</span>
-                </div>
-                <p className="cs">{c.concept.summary}</p>
-                <div className="cm">
-                  <span><label>Floors</label>{c.concept.floors.length}</span>
-                  <span><label>Height</label>{fmt(c.concept.height, 1)} m</span>
-                  <span><label>Floor area</label>{fmt(c.concept.gfa)} m²</span>
-                  <span><label>FAR</label>{fmt(c.concept.gfa / a.plotArea, 2)}</span>
-                  <span><label>Footprint</label>{fmt((100 * c.footprint) / a.plotArea, 0)}%</span>
-                  <span><label>Parking</label>{fmt(c.parking.spaces)}</span>
-                </div>
-                <ul className="checks">
-                  {c.rows.map((r) => (
-                    <li key={r.id} className={r.status}>
-                      <span className={`pill ${r.status}`}>{r.status === "info" ? "note" : r.status}</span>
-                      <div><b>{r.title}</b> <span className="rv">{r.value}</span>{r.note && <div className="rn">{r.note}</div>}<div className="rs">{r.source}</div></div>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ))}
           </section>
         )}
 
@@ -341,10 +308,55 @@ export default function App() {
           {view !== "envelope" && <span><i className="sw stair" />Stairs</span>}
           {view !== "envelope" && inside && <span><i className="sw ramp" />Ramp</span>}
           {view !== "envelope" && inside && <span><i className="sw bsmt" />Basement</span>}
+          {view !== "envelope" && inside && <span><i className="sw bay" />Parking bay</span>}
           <span><i className="sw road" />Road edge</span>
           <span><i className="sw ctx" />Existing buildings</span>
         </div>
       </main>
+      {a && (
+        <aside className={`cpanel${conceptsOpen ? "" : " shut"}`}>
+          <button className="cphead" onClick={() => setConceptsOpen(!conceptsOpen)} aria-expanded={conceptsOpen}>
+            <h2>Concepts and checks</h2>
+            <span className="cpsum">{a.concepts.map((c) => <span key={c.concept.id} className={`pill ${c.passes ? "pass" : "fail"}`}>{c.concept.id} {c.passes ? "pass" : "fail"}</span>)}</span>
+            <span className="chev">{conceptsOpen ? "–" : "+"}</span>
+          </button>
+          {conceptsOpen && <div className="cpbody">
+            <div className="seg">
+              {(["envelope", "A", "B"] as const).map((v) => (
+                <button key={v} className={view === v ? "on" : ""} onClick={() => setView(v)}>{v === "envelope" ? "Envelope" : `Concept ${v}`}</button>
+              ))}
+            </div>
+            {view !== "envelope" && (
+              <label className="check"><input type="checkbox" checked={inside} onChange={(e) => setInside(e.target.checked)} /> Show inside: core, basement parking and ramps</label>
+            )}
+            {a.concepts.map((c) => (
+              <div key={c.concept.id} className={`concept${view === c.concept.id ? " on" : ""}`} onClick={() => setView(c.concept.id)}>
+                <div className="ch">
+                  <b>{c.concept.id}. {c.concept.name}</b>
+                  <span className={`pill ${c.passes ? "pass" : "fail"}`}>{c.passes ? "passes" : "fails"}</span>
+                </div>
+                <p className="cs">{c.concept.summary}</p>
+                <div className="cm">
+                  <span><label>Floors</label>{c.concept.floors.length}</span>
+                  <span><label>Height</label>{fmt(c.concept.height, 1)} m</span>
+                  <span><label>Floor area</label>{fmt(c.concept.gfa)} m²</span>
+                  <span><label>FAR</label>{fmt(c.concept.gfa / a.plotArea, 2)}</span>
+                  <span><label>Footprint</label>{fmt((100 * c.footprint) / a.plotArea, 0)}%</span>
+                  <span><label>Parking</label>{fmt(c.parking.spaces)}</span>
+                </div>
+                {view === c.concept.id ? <ul className="checks">
+                  {c.rows.map((r) => (
+                    <li key={r.id} className={r.status}>
+                      <span className={`pill ${r.status}`}>{r.status === "info" ? "note" : r.status}</span>
+                      <div><b>{r.title}</b> <span className="rv">{r.value}</span>{r.note && <div className="rn">{r.note}</div>}<div className="rs">{r.source}</div></div>
+                    </li>
+                  ))}
+                </ul> : <p className="more">{c.rows.filter((r) => r.status === "fail").length ? `Fails: ${c.rows.filter((r) => r.status === "fail").map((r) => r.title).join(", ")}. ` : ""}Click to see all {c.rows.length} checks</p>}
+              </div>
+            ))}
+          </div>}
+        </aside>
+      )}
     </div>
   );
 }

@@ -27,6 +27,8 @@ const CORE_COLOR = 0x46505c;
 const STAIR_COLOR = 0x6f7b88;
 const RAMP_COLOR = 0xe2b842;
 const BASEMENT_COLOR = 0x7d8a99;
+const PARK_BAY_COLOR = 0xffffff;
+const PARK_AISLE_COLOR = 0x3a4250;
 
 /** A closed prism: walls plus top and bottom caps. */
 function prism(ring: Ring, z0: number, z1: number, pos: number[]) {
@@ -67,6 +69,15 @@ function serviceMeshes(sv: Services, inside: boolean): THREE.Object3D[] {
     }
     for (const p of sv.basement.plate) ringLines(p.outer, 0.05, lines);
     out.push(new THREE.Mesh(geom(slabs), new THREE.MeshLambertMaterial({ color: BASEMENT_COLOR, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false })));
+    // Parking: the same bay layout on every level, bays as outlines, aisles as a light strip.
+    const bayLines: number[] = [], aisle: number[] = [];
+    for (let k = 1; k <= sv.basement.levels; k++) {
+      const z = -k * 3 + 0.04;
+      for (const b of sv.parking.bays) ringLines(b, z, bayLines);
+      for (const a of sv.parking.aisles) capFor({ outer: a, holes: [] }, z, aisle);
+    }
+    if (aisle.length) out.push(new THREE.Mesh(geom(aisle), new THREE.MeshBasicMaterial({ color: PARK_AISLE_COLOR, transparent: true, opacity: 0.35, side: THREE.DoubleSide, depthWrite: false })));
+    if (bayLines.length) out.push(new THREE.LineSegments(geom(bayLines), new THREE.LineBasicMaterial({ color: PARK_BAY_COLOR, transparent: true, opacity: 0.9 })));
     const ramp: number[] = [];
     for (const r of sv.ramps) {
       const [a, b, c, d] = r.quad; // a, b at the top; c, d at the bottom

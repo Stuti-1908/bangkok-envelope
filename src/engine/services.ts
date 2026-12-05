@@ -20,11 +20,15 @@ export const CORE_DEPTH = 6; // stair run / lift + lobby + risers, m
 export const LIFT_OVERRUN_M = 3; // core above the roof
 export const UNITS_PER_LIFT = 70; // condo
 export const SQM_PER_LIFT_OFFICE = 4000;
-export const SQM_PER_CAR = 30; // basement area per space, bays plus aisles
+export const SQM_PER_CAR = 30; // first guess only; the drawn layout below sets the real count
+export const BAY_W = 2.4; // BMA 2544 ข้อ 86(1), perpendicular bay
+export const BAY_L = 5; // BMA 2544 ข้อ 86(1)
+export const AISLE_W = 6; // BMA 2544 ข้อ 88(3), bays at more than 60°
 export const BASEMENT_LEVEL_M = 3.0;
 export const MAX_BASEMENT_LEVELS = 6;
-export const RAMP_W = 6; // two-way
-export const RAMP_SLOPE = 0.15; // 1 in 6.7
+export const RAMP_W = 6; // two-way; matches the 6 m two-way entrance in BMA 2544 ข้อ 88, ramp width itself not stated
+export const RAMP_SLOPE = 0.15; // BMA 2544 ข้อ 99 maximum for a straight ramp
+export const RAMP_MAX_RISE_M = 5; // BMA 2544 ข้อ 99: a flight rising more than 5 m needs a 6 m landing
 export const BASEMENT_SETBACK_HIGH_M = 6; // MR 33 ข้อ 4, applies below ground
 
 export interface Core {
@@ -50,6 +54,8 @@ export interface Services {
   basement: { levels: number; plate: Poly[]; area: number; needed: number; depth: number };
   ramps: Ramp[];
   rampFits: boolean;
+  /** Drawn layout, the same on every level: 2.4 × 5 m bays off 6 m aisles. */
+  parking: { bays: Ring[]; aisles: Ring[]; perLevel: number; capacity: number; needed: number; fits: boolean };
 }
 
 function rect(c: Vec2, u: Vec2, len: number, wid: number): Ring {
@@ -201,29 +207,92 @@ export function layoutServices(s: ServicesInput): Services {
 
   // --- ramps: one straight two-way ramp per basement level, under the ground floor,
   // clear of the core, as close to the frontage as fits; levels alternate direction.
-  const ramps: Ramp[] = [];
-  let rampFits = levels === 0;
-  if (levels > 0) {
+  let rampFits = levels === 0 || best.ramp != null;
+  const buildRamps = (lv: number): Ramp[] => {
     const r = best.ramp;
-    if (r) {
-      rampFits = true;
-      // Top end is the short side nearer the frontage gate.
-      const m01: Vec2 = [(r[0][0] + r[3][0]) / 2, (r[0][1] + r[3][1]) / 2];
-      const m12: Vec2 = [(r[1][0] + r[2][0]) / 2, (r[1][1] + r[2][1]) / 2];
-      const startA = Math.hypot(m01[0] - gate[0], m01[1] - gate[1]) <= Math.hypot(m12[0] - gate[0], m12[1] - gate[1]);
-      for (let k = 1; k <= levels; k++) {
-        const forward = (k % 2 === 1) === startA;
-        const quad: [Vec2, Vec2, Vec2, Vec2] = forward ? [r[0], r[3], r[2], r[1]] : [r[1], r[2], r[3], r[0]];
-        ramps.push({ level: k, quad, zTop: -(k - 1) * BASEMENT_LEVEL_M, zBottom: -k * BASEMENT_LEVEL_M, topEnd: [quad[0], quad[1]] });
-      }
+    if (!r || lv === 0) return [];
+    // Top end is the short side nearer the frontage gate.
+    const m01: Vec2 = [(r[0][0] + r[3][0]) / 2, (r[0][1] + r[3][1]) / 2];
+    const m12: Vec2 = [(r[1][0] + r[2][0]) / 2, (r[1][1] + r[2][1]) / 2];
+    const startA = Math.hypot(m01[0] - gate[0], m01[1] - gate[1]) <= Math.hypot(m12[0] - gate[0], m12[1] - gate[1]);
+    const out: Ramp[] = [];
+    for (let k = 1; k <= lv; k++) {
+      const forward = (k % 2 === 1) === startA;
+      const quad: [Vec2, Vec2, Vec2, Vec2] = forward ? [r[0], r[3], r[2], r[1]] : [r[1], r[2], r[3], r[0]];
+      out.push({ level: k, quad, zTop: -(k - 1) * BASEMENT_LEVEL_M, zBottom: -k * BASEMENT_LEVEL_M, topEnd: [quad[0], quad[1]] });
     }
-  }
+    return out;
+  };
 
+  // --- parking: double-loaded modules (bay, aisle, bay) along the frontage axis, clear of the
+  // core and the ramp. Levels are then set by the bays that actually fit, not the 30 m² guess.
+  const blockers: Ring[] = [];
+  if (core) blockers.push(rect(centroidOf(toPaths([core.ring])), dirOf(core.ring), sideLen(core.ring, 0) + 2, sideLen(core.ring, 1) + 2));
+  if (best.ramp) blockers.push(best.ramp);
+  const lay = layoutBays(basePaths, u, blockers);
+  let finalLevels = levels;
+  if (s.parkingSpaces > 0) finalLevels = lay.perLevel > 0 ? Math.min(MAX_BASEMENT_LEVELS, Math.ceil(s.parkingSpaces / lay.perLevel)) : levels;
+  if (finalLevels > 0 && !best.ramp) rampFits = false;
+  const finalRamps = buildRamps(finalLevels);
+  const finalDepth = finalLevels * BASEMENT_LEVEL_M;
+  const capacity = lay.perLevel * finalLevels;
+  if (core) core.z0 = -finalDepth;
   return {
     core,
-    basement: { levels, plate: toPolys(basePaths), area: baseArea, needed, depth },
-    ramps, rampFits,
+    basement: { levels: finalLevels, plate: toPolys(basePaths), area: baseArea, needed, depth: finalDepth },
+    ramps: finalRamps, rampFits,
+    parking: { bays: lay.bays, aisles: lay.aisles, perLevel: lay.perLevel, capacity, needed: s.parkingSpaces, fits: capacity >= s.parkingSpaces },
   };
+}
+
+/** Separating-axis overlap test for two convex quads. */
+function quadsOverlap(a: Ring, b: Ring): boolean {
+  for (const r of [a, b]) for (let i = 0; i < 4; i++) {
+    const p = r[i], q = r[(i + 1) % 4];
+    const nx = -(q[1] - p[1]), ny = q[0] - p[0];
+    let a0 = Infinity, a1 = -Infinity, b0 = Infinity, b1 = -Infinity;
+    for (const v of a) { const d = v[0] * nx + v[1] * ny; a0 = Math.min(a0, d); a1 = Math.max(a1, d); }
+    for (const v of b) { const d = v[0] * nx + v[1] * ny; b0 = Math.min(b0, d); b1 = Math.max(b1, d); }
+    if (a1 <= b0 + 1e-6 || b1 <= a0 + 1e-6) return false;
+  }
+  return true;
+}
+
+/** 2.4 × 5 m bays either side of 6 m aisles, tried at a few offsets; the best count wins. */
+export function layoutBays(region: Paths64, u: Vec2, blockers: Ring[]): { bays: Ring[]; aisles: Ring[]; perLevel: number } {
+  const polys = toPolys(region);
+  const empty = { bays: [], aisles: [], perLevel: 0 };
+  if (!polys.length) return empty;
+  const n: Vec2 = [-u[1], u[0]];
+  let s0 = Infinity, s1 = -Infinity, t0 = Infinity, t1 = -Infinity;
+  for (const p of polys) for (const v of p.outer) {
+    const s = v[0] * u[0] + v[1] * u[1], t = v[0] * n[0] + v[1] * n[1];
+    s0 = Math.min(s0, s); s1 = Math.max(s1, s); t0 = Math.min(t0, t); t1 = Math.max(t1, t);
+  }
+  if (!(s1 - s0 > BAY_W && t1 - t0 > BAY_L)) return empty;
+  const at = (s: number, t: number): Vec2 => [u[0] * s + n[0] * t, u[1] * s + n[1] * t];
+  const inPoly = (q: Vec2) => polys.some((p) => pointIn(q, p.outer) && !p.holes.some((h) => pointIn(q, h)));
+  const box = (sa: number, sb: number, ta: number, tb: number): Ring => [at(sa, ta), at(sb, ta), at(sb, tb), at(sa, tb)];
+  const ok = (r: Ring) => r.every(inPoly) && !blockers.some((b) => quadsOverlap(r, b));
+  const MOD = 2 * BAY_L + AISLE_W;
+  let best = empty as { bays: Ring[]; aisles: Ring[]; perLevel: number };
+  for (const dt of [0, 2, 4]) for (const ds of [0, 1.2]) {
+    const bays: Ring[] = [], aisles: Ring[] = [];
+    for (let t = t0 + dt; t + BAY_L + AISLE_W <= t1 + 1e-6; t += MOD) {
+      const ta = t + BAY_L, tb = ta + AISLE_W;
+      let aisleFrom = Infinity, aisleTo = -Infinity;
+      for (let s = s0 + ds; s + BAY_W <= s1 + 1e-6; s += BAY_W) {
+        const lane = box(s, s + BAY_W, ta, tb);
+        if (!ok(lane)) continue; // a bay only counts if the aisle in front of it is clear
+        let used = false;
+        for (const r of [box(s, s + BAY_W, t, ta), box(s, s + BAY_W, tb, tb + BAY_L)]) if (ok(r)) { bays.push(r); used = true; }
+        if (used) { aisleFrom = Math.min(aisleFrom, s); aisleTo = Math.max(aisleTo, s + BAY_W); }
+      }
+      if (aisleTo > aisleFrom) aisles.push(box(aisleFrom, aisleTo, ta, tb));
+    }
+    if (bays.length > best.perLevel) best = { bays, aisles, perLevel: bays.length };
+  }
+  return best;
 }
 
 function dirOf(r: Ring): Vec2 {
