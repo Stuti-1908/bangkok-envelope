@@ -30,6 +30,7 @@ export const CITE = {
   R13: { id: "R13", title: "High-rise / extra-large thresholds", source: "MR33 ข้อ 1" },
   R14: { id: "R14", title: "Road access for high-rise / extra-large", source: "MR33 ข้อ 2" },
   R16: { id: "R16", title: "High-rise 6 m from neighbours and road", source: "MR33 ข้อ 4" },
+  R15: { id: "R15", title: "Fire-truck road around the building", source: "MR33 ข้อ 3, ข้อ 2" },
   R18: { id: "R18", title: "Parking spaces", source: "BMA ข้อ 84 (3), (6), (16), ข้อ 85" },
   ENV: { id: "ENV", title: "Massing inside the allowed envelope", source: "R7 + R8 + R11 + R16 per floor" },
   EIA: { id: "EIA", title: "Environmental impact assessment", source: "not verified (D-014)" },

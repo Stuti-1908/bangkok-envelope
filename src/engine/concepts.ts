@@ -8,7 +8,7 @@
  */
 import { Paths64 } from "clipper2-js";
 import { plateAt, type PlotInput, type Regime } from "./envelope";
-import { type Poly, intersect, pathsArea, polysToPaths, shrink, shrinkToArea, toPolys, union, difference, ringArea } from "./geometry/poly";
+import { type Poly, fromPath, edgeBand, segmentBuffer, intersect, pathsArea, polysToPaths, shrink, shrinkToArea, toPolys, union, difference, ringArea } from "./geometry/poly";
 import { longestFrontage } from "./access";
 import {
   ACCESS_LARGE_GFA_SQM, ACCESS_LARGE_MIN_ROAD_M, ACCESS_MIN_FRONTAGE_M, ACCESS_MIN_ROAD_M, CITE,
@@ -106,6 +106,63 @@ export function conceptB(ctx: ConceptContext): Concept {
   };
 }
 
+/** MR 33 ข้อ 3: an uncovered road at least 6 m wide around a high-rise, for fire trucks. */
+export const FIRE_ROAD_M = 6;
+/** MR 33 ข้อ 2: the 12 m access strip from the frontage to the building, kept clear for fire trucks. */
+export const FIRE_ACCESS_M = 12;
+
+export interface FireRoad {
+  ring: Poly[]; // the 6 m band around the footprint that sits on the plot
+  access: Poly[]; // the 12 m clear strip from the best frontage
+  outside: number; // m² of the band that falls on neighbouring land
+}
+
+/**
+ * Lay out the fire road: the footprint grown by 6 m with round corners (every
+ * point within 6 m of the building), minus the building itself. Where that band
+ * crosses a road edge, the public road carries the trucks; where it crosses a
+ * neighbour edge it does not fit, and that area is reported (D-029).
+ */
+export function fireRoad(plot: PlotInput, footprint: Paths64): FireRoad {
+  const grow = new Paths64();
+  for (const p of footprint) grow.push(p);
+  for (const path of footprint) {
+    const r = fromPath(path);
+    for (let i = 0; i < r.length; i++) for (const b of segmentBuffer(r[i], r[(i + 1) % r.length], FIRE_ROAD_M)) grow.push(b);
+  }
+  const band = difference(union(grow), footprint);
+  const plotPaths = polysToPaths([{ outer: plot.ring, holes: [] }]);
+  // Land the trucks may use: the plot, plus the public road beyond each road edge.
+  const usable = new Paths64();
+  for (const p of plotPaths) usable.push(p);
+  const n = plot.ring.length;
+  for (let i = 0; i < n; i++) {
+    if (plot.roadWidths[i] == null) continue;
+    for (const p of edgeBand(plot.ring[(i + 1) % n], plot.ring[i], Math.max(FIRE_ROAD_M, plot.roadWidths[i] as number), FIRE_ROAD_M)) usable.push(p);
+  }
+  const outside = pathsArea(difference(band, union(usable)));
+  const ring = toPolys(intersect(band, plotPaths));
+
+  // Access strip: 12 m centred on the longest road edge, running in to the building.
+  let best = -1, bestLen = 0;
+  for (let i = 0; i < n; i++) {
+    if (plot.roadWidths[i] == null) continue;
+    const a = plot.ring[i], b = plot.ring[(i + 1) % n];
+    const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (L > bestLen) { bestLen = L; best = i; }
+  }
+  let access: Poly[] = [];
+  if (best >= 0) {
+    const a = plot.ring[best], b = plot.ring[(best + 1) % n];
+    const ux = (b[0] - a[0]) / bestLen, uy = (b[1] - a[1]) / bestLen;
+    const half = Math.min(FIRE_ACCESS_M, bestLen) / 2;
+    const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
+    const strip = edgeBand([mx - ux * half, my - uy * half], [mx + ux * half, my + uy * half], FIRE_ROAD_M, 0);
+    access = toPolys(difference(intersect(strip, plotPaths), footprint));
+  }
+  return { ring, access, outside };
+}
+
 export type Status = "pass" | "fail" | "info";
 export interface CheckRow { id: string; title: string; source: string; status: Status; value: string; note?: string }
 
@@ -118,6 +175,7 @@ export interface ConceptCheck {
   openSpace: number;
   units: number;
   parking: { spaces: number; basis: string };
+  fire: FireRoad | null; // laid out only when MR 33 applies
 }
 
 const fmt = (n: number, d = 0) => n.toLocaleString("en-US", { maximumFractionDigits: d, minimumFractionDigits: d });
@@ -133,7 +191,8 @@ export function checkConcept(c: Concept, ctx: ConceptContext, avgUnitSqm: number
 
   const all = new Paths64();
   for (const f of c.floors) for (const p of polysToPaths(f.polys)) all.push(p);
-  const footprint = all.length ? pathsArea(union(all)) : 0;
+  const fpPaths = all.length ? union(all) : new Paths64();
+  const footprint = pathsArea(fpPaths);
   const openSpace = A - footprint;
 
   // Every floor must sit inside the plate allowed at its top, under the regime its own size triggers.
@@ -165,6 +224,12 @@ export function checkConcept(c: Concept, ctx: ConceptContext, avgUnitSqm: number
       value: !isHighRise ? "not required below MR 33 thresholds" : `${fmt(access.length, 1)} m frontage on roads ≥ ${needsLarge ? 18 : 10} m, needs 12 m`,
       note: isHighRise && !accessOk ? `This plot's widest road is ${widest} m` : undefined },
   ];
+  const fire = isHighRise && fpPaths.length ? fireRoad(plot, fpPaths) : null;
+  rows.push(fire
+    ? { ...CITE.R15, status: fire.outside <= 0.5 ? "pass" : "fail",
+        value: fire.outside <= 0.5 ? "6 m clear road fits all round, on the plot or the public road" : `${fmt(fire.outside)} m² of the 6 m road falls on neighbouring land`,
+        note: "Drawn on the map. Assumes the building sides on a public road can use that road" }
+    : { ...CITE.R15, status: "pass", value: "not required below MR 33 thresholds" });
   if (buildingType === "office") {
     const limited = gfa > OFFICE_LARGE_SQM;
     rows.push({ ...CITE.R5, status: !limited || widest >= OFFICE_LARGE_MIN_ROAD_M ? "pass" : "fail",
@@ -175,5 +240,5 @@ export function checkConcept(c: Concept, ctx: ConceptContext, avgUnitSqm: number
     note: buildingType === "condo" ? "Unit count assumes 75% of GFA is sellable. Source conflict on the 60 m² condition, see D-012" : undefined });
   if (buildingType === "condo") rows.push({ ...CITE.EIA, status: "info", value: units >= 80 || gfa >= 4000 ? "likely required (80+ units or 4,000+ m²)" : "likely not required", note: "Threshold not verified against the notification" });
 
-  return { concept: c, rows, passes: rows.every((r) => r.status !== "fail"), isHighRise, footprint, openSpace, units, parking };
+  return { concept: c, rows, passes: rows.every((r) => r.status !== "fail"), isHighRise, footprint, openSpace, units, parking, fire };
 }

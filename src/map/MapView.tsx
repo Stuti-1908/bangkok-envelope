@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import * as maplibregl from "maplibre-gl";
 import { type GeoJSONSource, type Map as MLMap, type MapMouseEvent } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
@@ -10,6 +10,7 @@ import type { LngLat } from "../engine/projection";
 import type { Analysis } from "../engine/analyze";
 import { EnvelopeLayer, type View } from "./envelopeLayer";
 import { SITE_BBOX } from "../site/bbox";
+import { installCamera, type CameraApi } from "./camera";
 
 export type Mode = "edit" | "draw";
 
@@ -70,6 +71,9 @@ export function MapView(props: MapViewProps) {
   const propsRef = useRef(props);
   propsRef.current = props;
   const draftRef = useRef<LngLat[]>([]);
+  const camRef = useRef<CameraApi | null>(null);
+  const [spinning, setSpinning] = useState(false);
+  const [showHelp, setShowHelp] = useState(false);
 
   // --- create the map once
   useEffect(() => {
@@ -89,6 +93,11 @@ export function MapView(props: MapViewProps) {
     map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), "top-right");
     map.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-right");
     map.doubleClickZoom.disable();
+    const cam = installCamera(map, () => {
+      const r = propsRef.current.ring;
+      return r.length ? [r.reduce((s, p) => s + p[0], 0) / r.length, r.reduce((s, p) => s + p[1], 0) / r.length] : null;
+    }, setSpinning, () => subjectHeight());
+    camRef.current = cam;
 
     map.on("load", () => {
       // Basemap buildings are replaced by our baked, height-attributed set (D-009).
@@ -206,7 +215,7 @@ export function MapView(props: MapViewProps) {
     map.on("dblclick", () => { if (propsRef.current.mode === "draw") finishDraw(); });
     map.on("mousemove", (e) => { if (propsRef.current.mode === "draw" && draftRef.current.length) drawDraft([e.lngLat.lng, e.lngLat.lat]); });
 
-    return () => map.remove();
+    return () => { cam.dispose(); map.remove(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -234,13 +243,53 @@ export function MapView(props: MapViewProps) {
   }, [props.mode]);
 
   useEffect(() => {
-    const map = mapRef.current;
-    if (!map || !props.ring.length) return;
-    const xs = props.ring.map((p) => p[0]), ys = props.ring.map((p) => p[1]);
-    const c: LngLat = [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];
-    map.easeTo({ center: c, zoom: 17.8, pitch: 60, bearing: roadsideBearing(props.ring, props.roadWidths), duration: 900 });
+    if (!mapRef.current || !props.ring.length) return;
+    camRef.current?.fit(subjectHeight(), { pitch: 60, bearing: roadsideBearing(props.ring, props.roadWidths) });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.focusKey]);
 
-  return <div ref={el} className="map" />;
+  /** Height worth framing: the concept on show, else the envelope. */
+  function subjectHeight(): number {
+    const a = propsRef.current.analysis;
+    if (!a) return 60;
+    const c = a.concepts.find((k) => k.concept.id === propsRef.current.view);
+    return c ? c.concept.height : a.envelope.height;
+  }
+  const cam = () => camRef.current;
+  const fitAt = (pitch?: number, bearing?: number) => cam()?.fit(subjectHeight(), { pitch, bearing });
+
+  return (
+    <>
+      <div ref={el} className="map" />
+      <div className="camtools" role="toolbar" aria-label="Camera">
+        <button title="Frame the building (F)" onClick={() => fitAt()}>Fit</button>
+        <span className="sep" />
+        <button title="Turn left 45° (Q)" onClick={() => cam()?.rotateBy(-45)}>⟲</button>
+        <button title="Turn right 45° (E)" onClick={() => cam()?.rotateBy(45)}>⟳</button>
+        <span className="sep" />
+        <button title="Plan view" onClick={() => fitAt(0)}>Top</button>
+        <button title="Bird's-eye 3D" onClick={() => fitAt(60)}>3D</button>
+        <button title="Street level, looking up" onClick={() => fitAt(80)}>Street</button>
+        <span className="sep" />
+        <button className={spinning ? "on" : ""} title="Slow turntable for presenting; any input stops it" onClick={() => cam()?.setSpin(!spinning)}>{spinning ? "Stop" : "Spin"}</button>
+        <button className={showHelp ? "on" : ""} title="Camera controls" onClick={() => setShowHelp(!showHelp)}>?</button>
+      </div>
+      {showHelp && (
+        <div className="camhelp" onClick={() => setShowHelp(false)}>
+          <b>Mouse</b>
+          <span>Drag</span><span>pan</span>
+          <span>Right-drag, or Ctrl + drag</span><span>orbit around the plot</span>
+          <span>Wheel</span><span>zoom to the cursor</span>
+          <b>Trackpad</b>
+          <span>Two-finger swipe</span><span>orbit</span>
+          <span>Pinch</span><span>zoom</span>
+          <span>Shift + swipe</span><span>pan</span>
+          <b>Keys</b>
+          <span>Q / E</span><span>turn 15°</span>
+          <span>W / S</span><span>tilt</span>
+          <span>F</span><span>fit the building</span>
+        </div>
+      )}
+    </>
+  );
 }

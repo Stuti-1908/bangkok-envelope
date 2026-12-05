@@ -52,7 +52,7 @@ Legal sources used throughout:
 - **Context:** MR 33 is a cliff: at ≥ 23 m or ≥ 10,000 m² the building needs 6 m from every boundary and road (ข้อ 4), a 6 m fire road around it (ข้อ 3), and 12 m frontage on a ≥ 10 m road (ข้อ 2).
 - **Decision:** Two envelopes. Low-rise: capped just under 23 m and 10,000 m², no MR 33. High-rise: 6 m all round, no height cap except the planes. "Auto" picks high-rise only when ข้อ 2 access passes. The ข้อ 3 fire road is assumed to fit inside the ข้อ 4 setback.
 - **Why:** The two regimes are genuinely different products, and the 7 m soi case must visibly fail high-rise.
-- **Trade-off / risk:** The fire road is not drawn or checked yet.
+- **Trade-off / risk:** The fire road was assumed, not drawn, until Sprint 3; it is now drawn and checked per concept (D-029).
 - **Revisit if:** Concepts need a fire-road layout; then check the 6 m clear width explicitly.
 
 ## D-006 · FAR bonuses are out of scope
@@ -170,6 +170,24 @@ Legal sources used throughout:
 - **Decision:** Choosing a preset moves the camera to stand on the widest fronting road, 30° off square, looking across the plot.
 - **Why:** That is the view a client recognises, and on the corner preset it keeps the 105 m tower next door from hiding the massing.
 
+## D-029 · Fire-truck road drawn and checked
+- **When:** 5 Dec, ~17:40 · hour 20
+- **Source:** MR33 ข้อ ๓: a road with at least 6.00 m of driving surface, uncovered, all round the building, so fire trucks can get in and out. ข้อ ๒: the 12 m strip from the frontage to the building must stay clear for fire trucks.
+- **Decision:** For any concept that triggers MR 33, the footprint is grown by 6 m with round corners and the building is cut out; that band is the fire road and is drawn in red on the ground. The part that lands on the plot or on the public road beyond a road edge is fine; any part on a neighbour's land fails the check, with the area shown. A 12 m × 6 m strip on the longest frontage is drawn stronger as the truck entry.
+- **Why:** In the high-rise regime the 6 m setback from neighbours (ข้อ 4) usually makes room for the road, so the check mostly passes, but a hand-drawn concept or a future design could break it, and a client wants to see where the trucks go.
+- **Trade-off / risk:** Turning circles, the truck route outside the plot and ramp clearances are not modelled. Low-rise concept B needs no fire road and none is drawn.
+
+## D-030 · Camera controls for inspecting one building
+- **When:** 5 Dec, ~17:50 · hour 20
+- **Context:** MapLibre's defaults are built for maps: a trackpad two-finger swipe zooms, orbiting needs a right-drag that most laptop users never find, and rotation swings round the middle of the screen, so the building slides away.
+- **Decision:**
+  - Mouse: drag pans, right-drag (or middle-drag, or Ctrl/Alt + drag) orbits, wheel zooms to the cursor.
+  - Trackpad: two-finger swipe orbits, pinch zooms, Shift + swipe pans.
+  - Orbit pivots on the plot: the plot stays exactly where it is on screen while the view turns (corrected iteratively, because perspective makes the correction non-linear).
+  - Keys Q/E turn, W/S tilt, F fits. Toolbar: Fit, ±45°, Top, 3D, Street, Spin (a slow turntable for presenting that stops on any input), and a help card.
+  - Pitch up to 85° so the massing can be seen from street level.
+- **Trade-off / risk:** Telling a mouse wheel from a trackpad is a heuristic (notched wheel deltas vs small pixel deltas), decided once per gesture so a swipe never switches mode halfway. A smooth-scrolling mouse may be read as a trackpad; then the swipe orbits, and pinch or +/- still zoom.
+
 ---
 
 ## Assumptions about the domain
@@ -178,7 +196,7 @@ Legal sources used throughout:
 |---|---|---|---|
 | A-1 | The plot boundary on a road edge is the road's right-of-way line | Normal for titled land on a public road | Title deed survey |
 | A-2 | Roads are straight along each plot edge | True for the preset sois | Use real road geometry for the plane |
-| A-3 | The fire road (MR33 ข้อ 3) fits inside the 6 m setback | Typical practice | Draw and check it in Sprint 2 |
+| A-3 | A building side on a public road can use that road as its fire-truck road | Common reading; the text only says "around the building" | Ask the BMA fire department or a local architect |
 
 ## Cut from scope
 

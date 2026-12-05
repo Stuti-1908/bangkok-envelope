@@ -10,7 +10,7 @@ import * as THREE from "three";
 import * as maplibregl from "maplibre-gl";
 import { type CustomLayerInterface, type CustomRenderMethodInput, type Map as MLMap } from "maplibre-gl";
 import type { Analysis } from "../engine/analyze";
-import type { Concept } from "../engine/concepts";
+import type { Concept, FireRoad } from "../engine/concepts";
 import type { Poly, Ring } from "../engine/geometry/poly";
 import { difference, polysToPaths, toPolys } from "../engine/geometry/poly";
 
@@ -21,6 +21,7 @@ const CAP_COLOR = 0x5a8fc8;
 const FLOOR_LINE = 0x1d3f63;
 const CONCEPT_COLORS: Record<string, number> = { podium: 0xcdbfa9, tower: 0xd9875a, block: 0x7f9c78 };
 const SLAB_GAP = 0.25; // visible gap between floors, m
+const FIRE_COLOR = 0xc8453a;
 
 function wallsFor(ring: Ring, z0: number, z1: number, pos: number[]) {
   const n = ring.length;
@@ -79,6 +80,23 @@ function conceptMeshes(c: Concept): THREE.Object3D[] {
   return out;
 }
 
+/** Fire-truck road as a flat red band just above the ground, the access gate stronger. */
+function fireMeshes(f: FireRoad): THREE.Object3D[] {
+  const band: number[] = [], gate: number[] = [], lines: number[] = [];
+  for (const p of f.ring) {
+    capFor(p, 0.12, band);
+    ringLines(p.outer, 0.14, lines);
+    for (const h of p.holes) ringLines(h, 0.14, lines);
+  }
+  for (const p of f.access) capFor(p, 0.16, gate);
+  const mat = (opacity: number) => new THREE.MeshBasicMaterial({ color: FIRE_COLOR, transparent: true, opacity, side: THREE.DoubleSide, depthWrite: false });
+  return [
+    new THREE.Mesh(geom(band), mat(0.28)),
+    new THREE.Mesh(geom(gate), mat(0.55)),
+    new THREE.LineSegments(geom(lines), new THREE.LineBasicMaterial({ color: FIRE_COLOR, transparent: true, opacity: 0.9 })),
+  ];
+}
+
 export class EnvelopeLayer implements CustomLayerInterface {
   id = "plot-3d";
   type = "custom" as const;
@@ -118,7 +136,8 @@ export class EnvelopeLayer implements CustomLayerInterface {
       (m.material as THREE.Material | undefined)?.dispose?.();
     }
     if (!analysis) { this.map?.triggerRepaint(); return; }
-    const concept = view === "envelope" ? null : analysis.concepts.find((c) => c.concept.id === view)?.concept ?? null;
+    const check = view === "envelope" ? null : analysis.concepts.find((c) => c.concept.id === view) ?? null;
+    const concept = check?.concept ?? null;
 
     const plates = analysis.envelope.plates;
     const walls: number[] = [];
@@ -151,6 +170,7 @@ export class EnvelopeLayer implements CustomLayerInterface {
 
     if (concept) {
       for (const o of conceptMeshes(concept)) this.content.add(o);
+      if (check?.fire) for (const o of fireMeshes(check.fire)) this.content.add(o);
     } else {
       const floorLines: number[] = [];
       for (const f of analysis.floors.floors) for (const p of f.polys) {

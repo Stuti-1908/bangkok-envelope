@@ -184,3 +184,32 @@ describe("concepts", () => {
 });
 
 const B_MIN = 10000;
+
+describe("fire road (MR33 ข้อ 3)", () => {
+  it("a 6 m band round a high-rise fits inside the 6 m setbacks and is drawn", () => {
+    const a = analyze({ plot: { ring: [[0, 0], [60, 0], [60, 50], [0, 50]], roadWidths: [18, null, null, null] }, buildingType: "condo", floorHeight: 3, regime: "auto" });
+    const A = a.concepts[0];
+    expect(A.fire).not.toBeNull();
+    expect(A.fire!.outside).toBeLessThan(0.5);
+    expect(A.rows.find((r) => r.id === "R15")?.status).toBe("pass");
+    // band area is at least perimeter × 6 of the footprint (plus round corners, clipped to the plot)
+    const ringArea = A.fire!.ring.reduce((s, p) => s + Math.abs(pathsArea(toPaths([p.outer]))), 0);
+    expect(ringArea).toBeGreaterThan(200);
+    expect(A.fire!.access.length).toBeGreaterThan(0);
+  });
+
+  it("flags a building too close to a neighbour for the truck road", async () => {
+    const { fireRoad } = await import("./concepts");
+    const plot: PlotInput = { ring: [[0, 0], [40, 0], [40, 30], [0, 30]], roadWidths: [10, null, null, null] };
+    // footprint 2 m off the east neighbour: 4 m of the band is on the neighbour's land
+    const fp = toPaths([[[6, 6], [38, 6], [38, 24], [6, 24]]]);
+    const f = fireRoad(plot, fp);
+    expect(f.outside).toBeGreaterThan(4 * 18);
+  });
+
+  it("low-rise concept B needs no fire road", () => {
+    const a = analyze({ plot: { ring: [[0, 0], [60, 0], [60, 50], [0, 50]], roadWidths: [7, null, null, null] }, buildingType: "condo", floorHeight: 3, regime: "auto" });
+    expect(a.concepts[1].fire).toBeNull();
+    expect(a.concepts[1].rows.find((r) => r.id === "R15")?.status).toBe("pass");
+  });
+});

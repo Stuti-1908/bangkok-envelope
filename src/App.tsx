@@ -330,7 +330,7 @@ export default function App() {
         <div className="legend">
           <span><i className="sw env" />Allowed envelope</span>
           {view === "envelope" && <span><i className="sw floor" />Floor plates</span>}
-          {view === "A" && <><span><i className="sw podium" />Podium</span><span><i className="sw tower" />Tower</span></>}
+          {view === "A" && <><span><i className="sw podium" />Podium</span><span><i className="sw tower" />Tower</span>{analysis?.concepts[0].fire && <span><i className="sw fire" />6 m fire road</span>}</>}
           {view === "B" && <span><i className="sw block" />Low-rise block</span>}
           <span><i className="sw road" />Road edge</span>
           <span><i className="sw ctx" />Existing buildings</span>
