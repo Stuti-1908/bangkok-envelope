@@ -222,6 +222,7 @@ Legal sources used throughout:
 - **Context:** On a 1366 × 768 laptop the concepts and checks sat below the fold, and the legend could run into the attribution.
 - **Decision:** concepts and checks move to a collapsible right-hand panel over the map; only the selected concept shows its full checklist, the other shows its pass/fail and any failing rows. Floor-to-floor and unit size fold into an "Assumptions" row. Fit frames the building in the part of the map the panel leaves visible. On narrow screens everything stacks: map, concepts, then the inputs.
 - **Break-it tests added:** a 10 × 10 m plot (envelope exists but no concept fits, both fail with a "Buildable floors" row and a warning), a 4 × 4 m plot, a bow-tie outline (warning: the outline crosses itself), collinear and repeated corners, frontage at 12 m vs 11.9 m (MR33 access flips from pass to fail), an office over 10,000 m² on a 10 m road (R5 fails, passes on 16 m), and bay geometry. Every analysis result is checked to hold only finite numbers.
+- **Bug found by the pass:** the L-shape preset hung the engine (it did in the previous build too; the page kept showing the last result, which is how it went unnoticed). Cause: an inset of a plate with rounded corners unions hundreds of overlapping round buffers in one Clipper call, which stalls. Fix: merge the buffers in a balanced tree of small unions, keeping every edge, and return empty at once when the inset is at least half the plate's narrower side. A test now runs all three presets with a time limit and pins their verdicts.
 
 ---
 

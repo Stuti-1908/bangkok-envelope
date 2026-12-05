@@ -177,7 +177,7 @@ export function trimForCore(c: Concept, ctx: ConceptContext, avgUnitSqm: number)
     const height = floors[floors.length - 1].z1;
     const isHigh = height >= HIGH_RISE_HEIGHT_M || gfa >= EXTRA_LARGE_AREA_SQM;
     const sv = layoutServices({ plot: ctx.plot, floors, isHighRise: isHigh, buildingType: ctx.buildingType, units, gfa,
-      parkingSpaces: parkingRequired(ctx.buildingType, gfa, units, avgUnitSqm).spaces });
+      parkingSpaces: parkingRequired(ctx.buildingType, gfa, units, avgUnitSqm).spaces, skipBays: true });
     if (!sv.core || sv.core.fits) break;
     floors = floors.slice(0, -1);
   }

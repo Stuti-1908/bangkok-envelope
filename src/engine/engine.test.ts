@@ -327,3 +327,18 @@ describe("try to break it", () => {
     }
   });
 });
+
+describe("presets", () => {
+  it("every preset finishes quickly (the L-shape used to hang in the inset) and gives the expected verdicts", async () => {
+    const presets = (await import("../site/presets.json")).default as unknown as { id: string; ring: [number, number][]; roadWidths: (number | null)[] }[];
+    const verdict: Record<string, string> = {};
+    for (const p of presets) {
+      const f = makeFrame(p.ring[0]);
+      const t0 = performance.now();
+      const a = analyze({ plot: { ring: p.ring.map((c) => f.toLocal(c) as [number, number]), roadWidths: p.roadWidths }, buildingType: "condo", floorHeight: 3, regime: "auto" });
+      expect(performance.now() - t0).toBeLessThan(5000);
+      verdict[p.id] = a.concepts.map((c) => (c.passes ? "pass" : "fail")).join("/");
+    }
+    expect(verdict).toEqual({ corner: "pass/pass", lshape: "pass/pass", narrow: "fail/pass" });
+  }, 30000);
+});

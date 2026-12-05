@@ -141,12 +141,29 @@ export function polysToPaths(polys: Poly[]): Paths64 {
  */
 export function shrink(ps: Paths64, d: number): Paths64 {
   if (d <= 0) return ps;
-  const cut = new Paths64();
+  // A region can't survive an inset of half its narrower bounding-box side, and very wide
+  // buffers can stall the clipper union, so answer that case directly.
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const path of ps) for (const [x, y] of fromPath(path)) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+  if (!(x1 > x0) || d >= Math.min(x1 - x0, y1 - y0) / 2) return new Paths64();
+  // One union of hundreds of overlapping round buffers (rounded corners from an earlier
+  // inset) can stall Clipper; merging them in a balanced tree keeps every edge and stays fast.
+  let parts: Paths64[] = [];
   for (const path of ps) {
     const r = fromPath(path);
-    for (let i = 0; i < r.length; i++) for (const b of segmentBuffer(r[i], r[(i + 1) % r.length], d)) cut.push(b);
+    for (let i = 0; i < r.length; i++) { const c = new Paths64(); for (const b of segmentBuffer(r[i], r[(i + 1) % r.length], d)) c.push(b); parts.push(c); }
   }
-  return difference(ps, union(cut));
+  while (parts.length > 1) {
+    const next: Paths64[] = [];
+    for (let i = 0; i < parts.length; i += 8) {
+      const c = new Paths64();
+      for (const q of parts.slice(i, i + 8)) for (const x of q) c.push(x);
+      next.push(union(c));
+    }
+    parts = next;
+  }
+  const cut = parts[0] ?? new Paths64();
+  return difference(ps, cut);
 }
 
 /**

@@ -132,6 +132,8 @@ export interface ServicesInput {
   units: number;
   gfa: number;
   parkingSpaces: number;
+  /** Skip the bay layout (the generator only needs to know whether the core fits). */
+  skipBays?: boolean;
 }
 
 export function layoutServices(s: ServicesInput): Services {
@@ -229,7 +231,7 @@ export function layoutServices(s: ServicesInput): Services {
   const blockers: Ring[] = [];
   if (core) blockers.push(rect(centroidOf(toPaths([core.ring])), dirOf(core.ring), sideLen(core.ring, 0) + 2, sideLen(core.ring, 1) + 2));
   if (best.ramp) blockers.push(best.ramp);
-  const lay = layoutBays(basePaths, u, blockers);
+  const lay = s.skipBays ? { bays: [], aisles: [], perLevel: 0 } : layoutBays(basePaths, u, blockers);
   let finalLevels = levels;
   if (s.parkingSpaces > 0) finalLevels = lay.perLevel > 0 ? Math.min(MAX_BASEMENT_LEVELS, Math.ceil(s.parkingSpaces / lay.perLevel)) : levels;
   if (finalLevels > 0 && !best.ramp) rampFits = false;
