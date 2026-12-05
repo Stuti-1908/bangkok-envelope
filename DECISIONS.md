@@ -94,7 +94,7 @@ Legal sources used throughout:
 - **When:** 5 Dec, ~00:10 · hour 3
 - **Context:** The BMA ข้อ 84(3) text I read says 1 space per condo unit with no size condition; the candidate's reading of Bangkok practice is 1 per unit only for units ≥ 60 m², otherwise the large-building rule of 1 per 120 m² (ข้อ 84(16)), whichever is higher.
 - **Decision:** Implement the candidate's reading, with average unit size exposed in the UI (default 45 m²), and show the source conflict next to the result.
-- **Status:** Not built in Sprint 1. Scheduled with the concepts in Sprint 2.
+- **Status:** Built in Sprint 2 (5 Dec, ~17:00 · hour 20). Average unit size input under the building type, condo only. The parking row on each concept says which basis won and carries the source-conflict note.
 - **Revisit if:** The amending regulation is located and read.
 
 ## D-013 · Units
@@ -111,7 +111,7 @@ Legal sources used throughout:
 
 ## D-016 · All plot 3D in one Three.js layer
 - **When:** 5 Dec, ~00:00 · hour 3
-- **Decision:** The envelope, floor-plate outlines and (next) concept massing live in a single Three.js custom layer. MapLibre's fill-extrusion is used only for the surrounding city.
+- **Decision:** The envelope, floor-plate outlines and concept massing live in a single Three.js custom layer. MapLibre's fill-extrusion is used only for the surrounding city.
 - **Why:** Splitting plot geometry across MapLibre and Three.js depth passes causes z-fighting when orbiting.
 
 ## D-017 · Fallback heights for context buildings
@@ -125,12 +125,50 @@ Legal sources used throughout:
 - **Decision:** The longest continuous run of road edges whose road is ≥ 10 m wide (≥ 18 m above 30,000 m²), so a frontage drawn with extra vertices still counts as one side.
 
 ## D-020 · Preset plots are illustrative
-- **Decision:** Three presets placed against real OSM road lines (Soi Sukhumvit 55 × Soi Thong Lo 13 corner; L-shape on Soi Thong Lo 25; rectangle on Soi Thong Lo 17), rejected automatically if any other road crosses them. Existing buildings whose centre falls inside the plot are hidden.
+- **Decision:** Three presets placed against real OSM road lines (Soi Sukhumvit 55 × Soi Thong Lo 13 corner; L-shape on Soi Thong Lo 25; rectangle on Soi Thong Lo 17), rejected automatically if any other road crosses them. Existing buildings that touch the plot are hidden (full polygon test since Sprint 2, see D-026).
 - **Trade-off / risk:** They are not cadastral parcels. The UI says so.
 
 ## D-021 · Stack
 - **Decision:** Vite + React + TypeScript, MapLibre GL JS 6 with the OpenFreeMap Positron basemap (no key), Three.js, clipper2-js, Vitest. Static deploy on Vercel.
 - **Why:** No server is needed, so nothing to break at runtime and no secrets.
+
+## D-022 · Concept A and B: how they are generated
+- **When:** 5 Dec, ~16:00 · hour 19
+- **Decision:**
+  - **A, podium + tower.** Podium is the high-rise plate shrunk until it fits the open-space footprint cap, 3 floors. Tower is the podium set in 3 m, then shrunk to at most 1,000 m² a floor. Every floor is clipped by the plate allowed at its own top, so the 2 : 1 planes step the tower back. Stop when the FAR is used up, a floor drops below 80 m², or a tower floor is cut below half the typical tower plate.
+  - **B, low-rise block.** The low-rise plate shrunk so every floor that fits under 23 m also fits under min(FAR, 9,999 m²). It never triggers MR 33.
+- **Why:** These are the two moves a Thonglor developer actually weighs: go tall and pay for MR 33 (access, 6 m setbacks, fire road), or stay under 23 m / 10,000 m² and avoid it. On a 7 m soi the tower fails road access and the block passes, which a unit test pins.
+- **Trade-off / risk:** They are massing studies, not designs. Cores, ramps and the fire road are not drawn. The tuning numbers (3 floors, 3 m, 1,000 m², 0.5, 80 m²) are my assumptions, not rules.
+
+## D-023 · Concepts are checked independently of how they were made
+- **When:** 5 Dec, ~16:00 · hour 19
+- **Decision:** `checkConcept` re-tests every floor against the plate allowed at its top under the regime its own size triggers, plus FAR, open space, OSR, road access, the office use limit and parking. Pass means no row fails.
+- **Why:** A generator that grades its own work hides bugs. If the generator is wrong, the checklist shows it.
+
+## D-024 · Unit count: 75% of floor area is sellable
+- **When:** 5 Dec, ~16:00 · hour 19
+- **Decision:** units = floor(GFA × 0.75 ÷ average unit size). Feeds parking and the EIA note.
+- **Trade-off / risk:** 0.75 is a typical net-to-gross for Bangkok condos, not a rule. It is shown in the parking note.
+
+## D-025 · Engine runs in a Web Worker
+- **When:** 5 Dec, ~17:00 · hour 20
+- **Decision:** The full analysis (envelope, floor stack, two concepts, checks) runs in a worker. Each request carries a sequence number and only the newest result is drawn.
+- **Why:** On large plots the concepts take up to ~400 ms. In the worker, dragging a corner never freezes the map.
+
+## D-026 · Hide context buildings that touch the plot
+- **When:** 5 Dec, ~17:00 · hour 20
+- **Decision:** A building is hidden if any corner of it is inside the plot, any plot corner is inside it, or any edges cross (after a bounding-box prefilter).
+- **Why:** The Sprint 1 centroid test left half-overlapping buildings standing inside the envelope.
+
+## D-027 · Offsets by erosion, not Clipper's polygon offset
+- **When:** 5 Dec, ~15:00 · hour 18
+- **Finding:** clipper2-js `InflatePaths` on closed polygons gave wrong areas for a negative delta (a 5 m inset of a 40 × 30 m rectangle gave 705 m², not 600). On open paths it treats the delta as the full width, not the radius.
+- **Decision:** Inset = the polygon minus round-ended buffers around every edge. A unit test checks the exact 600 m².
+
+## D-028 · Camera opens from the widest road
+- **When:** 5 Dec, ~17:20 · hour 20
+- **Decision:** Choosing a preset moves the camera to stand on the widest fronting road, 30° off square, looking across the plot.
+- **Why:** That is the view a client recognises, and on the corner preset it keeps the 105 m tower next door from hiding the massing.
 
 ---
 

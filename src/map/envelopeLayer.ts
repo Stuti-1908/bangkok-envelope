@@ -1,6 +1,6 @@
 /**
  * Single Three.js custom layer for ALL plot geometry (D-016): the translucent
- * envelope, floor-plate outlines and, later, concept massing. MapLibre's own
+ * envelope, floor-plate outlines and the concept massing. MapLibre's own
  * fill-extrusion is used only for the surrounding city, so the plot geometry
  * shares one depth pass and does not z-fight with itself.
  *
@@ -10,21 +10,17 @@ import * as THREE from "three";
 import * as maplibregl from "maplibre-gl";
 import { type CustomLayerInterface, type CustomRenderMethodInput, type Map as MLMap } from "maplibre-gl";
 import type { Analysis } from "../engine/analyze";
+import type { Concept } from "../engine/concepts";
 import type { Poly, Ring } from "../engine/geometry/poly";
-import { difference, toPaths, toPolys } from "../engine/geometry/poly";
-import { Paths64 } from "clipper2-js";
+import { difference, polysToPaths, toPolys } from "../engine/geometry/poly";
+
+export type View = "envelope" | "A" | "B";
 
 const ENVELOPE_COLOR = 0x2f6fb0;
 const CAP_COLOR = 0x5a8fc8;
 const FLOOR_LINE = 0x1d3f63;
-
-function polysToPaths(polys: Poly[]): Paths64 {
-  const ps = new Paths64();
-  for (const p of polys) {
-    for (const r of toPaths([p.outer, ...p.holes])) ps.push(r);
-  }
-  return ps;
-}
+const CONCEPT_COLORS: Record<string, number> = { podium: 0xcdbfa9, tower: 0xd9875a, block: 0x7f9c78 };
+const SLAB_GAP = 0.25; // visible gap between floors, m
 
 function wallsFor(ring: Ring, z0: number, z1: number, pos: number[]) {
   const n = ring.length;
@@ -59,6 +55,30 @@ function geom(pos: number[]): THREE.BufferGeometry {
   return g;
 }
 
+/** Solid floors: walls plus top and bottom caps, grouped by part for colour. */
+function conceptMeshes(c: Concept): THREE.Object3D[] {
+  const byPart = new Map<string, number[]>();
+  const lines: number[] = [];
+  for (const f of c.floors) {
+    const pos = byPart.get(f.part) ?? [];
+    const top = f.z1 - SLAB_GAP;
+    for (const p of f.polys) {
+      wallsFor(p.outer, f.z0, top, pos);
+      for (const h of p.holes) wallsFor(h, f.z0, top, pos);
+      capFor(p, top, pos);
+      capFor(p, f.z0, pos);
+      ringLines(p.outer, top, lines);
+    }
+    byPart.set(f.part, pos);
+  }
+  const out: THREE.Object3D[] = [];
+  for (const [part, pos] of byPart) {
+    out.push(new THREE.Mesh(geom(pos), new THREE.MeshLambertMaterial({ color: CONCEPT_COLORS[part], side: THREE.DoubleSide })));
+  }
+  out.push(new THREE.LineSegments(geom(lines), new THREE.LineBasicMaterial({ color: 0x3d3a36, transparent: true, opacity: 0.55 })));
+  return out;
+}
+
 export class EnvelopeLayer implements CustomLayerInterface {
   id = "plot-3d";
   type = "custom" as const;
@@ -89,7 +109,7 @@ export class EnvelopeLayer implements CustomLayerInterface {
   }
 
   /** Replace all plot geometry. `origin` is the lng/lat of the analysis frame origin. */
-  setData(origin: [number, number], analysis: Analysis | null) {
+  setData(origin: [number, number], analysis: Analysis | null, view: View = "envelope") {
     this.origin = origin;
     for (const c of [...this.content.children]) {
       this.content.remove(c);
@@ -98,6 +118,7 @@ export class EnvelopeLayer implements CustomLayerInterface {
       (m.material as THREE.Material | undefined)?.dispose?.();
     }
     if (!analysis) { this.map?.triggerRepaint(); return; }
+    const concept = view === "envelope" ? null : analysis.concepts.find((c) => c.concept.id === view)?.concept ?? null;
 
     const plates = analysis.envelope.plates;
     const walls: number[] = [];
@@ -113,28 +134,31 @@ export class EnvelopeLayer implements CustomLayerInterface {
       // Exposed roof of this slab: this plate minus the one above it.
       const above = plates[k + 1];
       const exposed = above ? toPolys(difference(polysToPaths(plates[k].polys), polysToPaths(above.polys))) : plates[k].polys;
-      for (const p of exposed) {
-        if (p.outer.length >= 3) capFor(p, z1, caps);
-      }
+      for (const p of exposed) if (p.outer.length >= 3) capFor(p, z1, caps);
     }
-    // Outline the envelope silhouette every 5 m so the slope reads clearly.
     for (const pl of plates) {
       if (Math.abs(pl.z / 5 - Math.round(pl.z / 5)) > 1e-6) continue;
       for (const p of pl.polys) ringLines(p.outer, pl.z, edges);
     }
-    // Floor plates: outline of each floor at its top elevation.
-    const floorLines: number[] = [];
-    for (const f of analysis.floors.floors) for (const p of f.polys) {
-      ringLines(p.outer, f.z, floorLines);
-      for (const h of p.holes) ringLines(h, f.z, floorLines);
-    }
 
-    const wallMat = new THREE.MeshLambertMaterial({ color: ENVELOPE_COLOR, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false });
-    const capMat = new THREE.MeshLambertMaterial({ color: CAP_COLOR, transparent: true, opacity: 0.35, side: THREE.DoubleSide, depthWrite: false });
+    // With a concept shown, the envelope fades to a ghost so the massing reads first.
+    const ghost = concept != null;
+    const wallMat = new THREE.MeshLambertMaterial({ color: ENVELOPE_COLOR, transparent: true, opacity: ghost ? 0.1 : 0.22, side: THREE.DoubleSide, depthWrite: false });
+    const capMat = new THREE.MeshLambertMaterial({ color: CAP_COLOR, transparent: true, opacity: ghost ? 0.14 : 0.35, side: THREE.DoubleSide, depthWrite: false });
     this.content.add(new THREE.Mesh(geom(walls), wallMat));
     this.content.add(new THREE.Mesh(geom(caps), capMat));
-    this.content.add(new THREE.LineSegments(geom(edges), new THREE.LineBasicMaterial({ color: ENVELOPE_COLOR, transparent: true, opacity: 0.6 })));
-    this.content.add(new THREE.LineSegments(geom(floorLines), new THREE.LineBasicMaterial({ color: FLOOR_LINE, transparent: true, opacity: 0.85 })));
+    this.content.add(new THREE.LineSegments(geom(edges), new THREE.LineBasicMaterial({ color: ENVELOPE_COLOR, transparent: true, opacity: ghost ? 0.3 : 0.6 })));
+
+    if (concept) {
+      for (const o of conceptMeshes(concept)) this.content.add(o);
+    } else {
+      const floorLines: number[] = [];
+      for (const f of analysis.floors.floors) for (const p of f.polys) {
+        ringLines(p.outer, f.z, floorLines);
+        for (const h of p.holes) ringLines(h, f.z, floorLines);
+      }
+      this.content.add(new THREE.LineSegments(geom(floorLines), new THREE.LineBasicMaterial({ color: FLOOR_LINE, transparent: true, opacity: 0.85 })));
+    }
     this.map?.triggerRepaint();
   }
 

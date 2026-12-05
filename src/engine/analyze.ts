@@ -4,6 +4,8 @@
  */
 import { computeEnvelope, ensureCCWWithWidths, floorStack, type Envelope, type FloorStack, type PlotInput, type Regime } from "./envelope";
 import { ringArea } from "./geometry/poly";
+import { longestFrontage } from "./access";
+import { checkConcept, conceptA, conceptB, type ConceptCheck } from "./concepts";
 import {
   ACCESS_LARGE_GFA_SQM, ACCESS_LARGE_MIN_ROAD_M, ACCESS_MIN_FRONTAGE_M, ACCESS_MIN_ROAD_M, CITE,
   EXTRA_LARGE_AREA_SQM, FAR_MAX, HIGH_RISE_HEIGHT_M, OSR_MIN, PERMEABLE_SHARE_OF_OPEN_SPACE,
@@ -27,6 +29,8 @@ export interface AnalyzeInput {
   floorHeight: number;
   regime: Regime | "auto";
   envelopeStep?: number;
+  /** Average condo unit size for parking and unit count, m² (D-012). */
+  avgUnitSqm?: number;
 }
 
 export interface Analysis {
@@ -43,39 +47,12 @@ export interface Analysis {
   achievableGfa: number; // capped by FAR, coverage and regime
   bindingConstraint: string;
   rules: RuleRow[];
+  concepts: ConceptCheck[];
 }
 
 const fmt = (n: number, d = 0) => n.toLocaleString("en-US", { maximumFractionDigits: d, minimumFractionDigits: d });
 
-/**
- * Longest continuous run of road-facing edges whose road is at least `minW` wide.
- * Consecutive edges along the same road add up, so a drawn frontage with extra
- * vertices still counts as one side (R14 reading, D-019).
- */
-export function longestFrontage(plot: PlotInput, minW: number): { length: number; width: number } {
-  const n = plot.ring.length;
-  const len = (i: number) => {
-    const a = plot.ring[i], b = plot.ring[(i + 1) % n];
-    return Math.hypot(b[0] - a[0], b[1] - a[1]);
-  };
-  const ok = (i: number) => plot.roadWidths[i] != null && (plot.roadWidths[i] as number) >= minW;
-  if (plot.roadWidths.every((_, i) => ok(i))) {
-    let total = 0;
-    for (let i = 0; i < n; i++) total += len(i);
-    return { length: total, width: Math.min(...(plot.roadWidths as number[])) };
-  }
-  let best = { length: 0, width: 0 };
-  for (let start = 0; start < n; start++) {
-    if (!ok(start) || ok((start - 1 + n) % n)) continue; // start of a run
-    let total = 0, w = Infinity;
-    for (let k = 0, i = start; k < n && ok(i); k++, i = (i + 1) % n) {
-      total += len(i);
-      w = Math.min(w, plot.roadWidths[i] as number);
-    }
-    if (total > best.length) best = { length: total, width: w };
-  }
-  return best;
-}
+export { longestFrontage };
 
 export function analyze(input: AnalyzeInput): Analysis {
   const plot = ensureCCWWithWidths(input.plot);
@@ -127,8 +104,12 @@ export function analyze(input: AnalyzeInput): Analysis {
     { ...CITE.R16, value: regime === "high" ? "6 m from every boundary, above and below ground" : "not triggered in low-rise envelope", status: "info" },
   ];
 
+  const ctx = { plot, buildingType: input.buildingType, floorHeight: input.floorHeight, maxFootprint };
+  const unit = input.avgUnitSqm ?? 45;
+  const concepts = [conceptA(ctx), conceptB(ctx)].map((c) => checkConcept(c, ctx, unit));
+
   return {
-    plotArea: A, regime,
+    plotArea: A, regime, concepts,
     access: { frontage: f10.length, roadWidth: f10.width, ok: accessOk, okLarge: accessOkLarge },
     maxGfaByFar, minOpenSpaceLand, minOpenSpaceAtMaxGfa, maxFootprint,
     envelope, floors, envelopeGfa, achievableGfa, bindingConstraint, rules,

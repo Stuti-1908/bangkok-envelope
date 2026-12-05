@@ -22,6 +22,7 @@ export const CITE = {
   R1: { id: "R1", title: "Floor area ratio (FAR)", source: "PLAN ข้อ 16(1)" },
   R2: { id: "R2", title: "Open space ratio (OSR)", source: "PLAN ข้อ 16(2)" },
   R3: { id: "R3", title: "Permeable ground", source: "PLAN ข้อ 16(2)" },
+  R5: { id: "R5", title: "Use limit by road width (office)", source: "PLAN ข้อ 16(10)" },
   R6: { id: "R6", title: "Uncovered open space (share of land)", source: "BMA ข้อ 52" },
   R7: { id: "R7", title: "Setback from public road", source: "BMA ข้อ 50 / MR55 ข้อ 41" },
   R8: { id: "R8", title: "Height plane: 2 × distance to far side of road", source: "BMA ข้อ 49 / MR55 ข้อ 44" },
@@ -29,6 +30,9 @@ export const CITE = {
   R13: { id: "R13", title: "High-rise / extra-large thresholds", source: "MR33 ข้อ 1" },
   R14: { id: "R14", title: "Road access for high-rise / extra-large", source: "MR33 ข้อ 2" },
   R16: { id: "R16", title: "High-rise 6 m from neighbours and road", source: "MR33 ข้อ 4" },
+  R18: { id: "R18", title: "Parking spaces", source: "BMA ข้อ 84 (3), (6), (16), ข้อ 85" },
+  ENV: { id: "ENV", title: "Massing inside the allowed envelope", source: "R7 + R8 + R11 + R16 per floor" },
+  EIA: { id: "EIA", title: "Environmental impact assessment", source: "not verified (D-014)" },
 } as const satisfies Record<string, Citation>;
 
 /** PLAN ข้อ 16(1): FAR not more than 7 : 1. */
@@ -91,3 +95,31 @@ export function heightPlaneSetback(z: number, roadWidthM: number): number {
 export function neighbourSetback(z: number): number {
   return z <= 9 ? 2 : 3;
 }
+
+/** PLAN ข้อ 16(10): office over 10,000 m² only on a road >= 16 m or within 500 m of a rail station. */
+export const OFFICE_LARGE_SQM = 10000;
+export const OFFICE_LARGE_MIN_ROAD_M = 16;
+
+/** BMA ข้อ 5: large building (อาคารขนาดใหญ่) over 2,000 m² under one roof. */
+export const LARGE_BUILDING_SQM = 2000;
+
+/**
+ * R18 parking (D-012). Condo: 1 per unit when units are >= 60 m² (candidate's reading;
+ * BMA ข้อ 84(3) text says 1 per unit without a size condition), otherwise the large
+ * building rate of 1 per 120 m² (ข้อ 84(16)); the higher number governs (ข้อ 85).
+ * Office: 1 per 60 m² (ข้อ 84(6)), large building 1 per 120 m², higher governs.
+ */
+export function parkingRequired(type: BuildingType, gfa: number, units: number, avgUnitSqm: number): { spaces: number; basis: string } {
+  const large = gfa > LARGE_BUILDING_SQM ? Math.ceil(gfa / 120) : 0;
+  if (type === "office") {
+    const office = Math.ceil(gfa / 60);
+    return office >= large ? { spaces: office, basis: "1 per 60 m² office" } : { spaces: large, basis: "1 per 120 m² large building" };
+  }
+  const perUnit = avgUnitSqm >= 60 ? units : 0;
+  return perUnit >= large
+    ? { spaces: perUnit, basis: "1 per unit (units ≥ 60 m²)" }
+    : { spaces: large, basis: avgUnitSqm >= 60 ? "1 per 120 m² large building (higher)" : "units < 60 m², so 1 per 120 m² large building" };
+}
+
+/** Sellable share of GFA used to estimate unit count (assumption, D-023). */
+export const NET_TO_GROSS = 0.75;

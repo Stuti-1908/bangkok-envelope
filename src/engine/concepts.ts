@@ -1,0 +1,179 @@
+/**
+ * Two concept massings that fit the rules (D-012 in the plan, D-022 here):
+ *  A. Podium + tower: high-rise envelope, aims for the full FAR.
+ *  B. Low-rise block: stays under 23 m and 10,000 m² so MR 33 never applies.
+ *
+ * Generators only propose geometry. Whether a concept passes is decided by
+ * `checkConcept`, which re-tests every floor against the rules independently.
+ */
+import { Paths64 } from "clipper2-js";
+import { plateAt, type PlotInput, type Regime } from "./envelope";
+import { type Poly, intersect, pathsArea, polysToPaths, shrink, shrinkToArea, toPolys, union, difference, ringArea } from "./geometry/poly";
+import { longestFrontage } from "./access";
+import {
+  ACCESS_LARGE_GFA_SQM, ACCESS_LARGE_MIN_ROAD_M, ACCESS_MIN_FRONTAGE_M, ACCESS_MIN_ROAD_M, CITE,
+  EXTRA_LARGE_AREA_SQM, FAR_MAX, HIGH_RISE_HEIGHT_M, NET_TO_GROSS, OFFICE_LARGE_MIN_ROAD_M, OFFICE_LARGE_SQM,
+  OSR_MIN, PERMEABLE_SHARE_OF_OPEN_SPACE, type BuildingType, openSpaceShareOfLand, parkingRequired,
+} from "./rules/ya9";
+
+export interface ConceptFloor {
+  k: number; // 1-based floor number
+  z0: number;
+  z1: number;
+  polys: Poly[];
+  area: number;
+  part: "podium" | "tower" | "block";
+}
+
+export interface Concept {
+  id: "A" | "B";
+  name: string;
+  summary: string;
+  floors: ConceptFloor[];
+  gfa: number;
+  height: number;
+}
+
+export interface ConceptContext {
+  plot: PlotInput;
+  buildingType: BuildingType;
+  floorHeight: number;
+  maxFootprint: number; // from open-space rules at full FAR (conservative)
+}
+
+/** Concept tuning (assumptions, D-022). */
+export const PODIUM_FLOORS = 3;
+export const TOWER_INSET_M = 3;
+export const TOWER_MAX_PLATE_SQM = 1000;
+export const TOWER_MIN_SHARE = 0.5;
+const MIN_FLOOR_SQM = 80;
+
+function floorFrom(region: Paths64, plot: PlotInput, k: number, fh: number, regime: Regime) {
+  const plate = plateAt(plot, k * fh, regime);
+  const cut = intersect(region, polysToPaths(plate.polys));
+  return { polys: toPolys(cut), area: pathsArea(cut) };
+}
+
+export function conceptA(ctx: ConceptContext): Concept {
+  const { plot, floorHeight: fh } = ctx;
+  const A = Math.abs(ringArea(plot.ring));
+  const gfaCap = FAR_MAX * A;
+  const ground = polysToPaths(plateAt(plot, fh, "high").polys);
+  const podium = shrinkToArea(ground, ctx.maxFootprint);
+  let tower = shrinkToArea(shrink(podium, TOWER_INSET_M), TOWER_MAX_PLATE_SQM);
+  if (pathsArea(tower) < MIN_FLOOR_SQM) tower = podium;
+  const towerArea = pathsArea(tower);
+
+  const floors: ConceptFloor[] = [];
+  let gfa = 0;
+  for (let k = 1; k <= 200; k++) {
+    const part = k <= PODIUM_FLOORS ? "podium" : "tower";
+    const f = floorFrom(part === "podium" ? podium : tower, plot, k, fh, "high");
+    if (f.area < MIN_FLOOR_SQM || gfa + f.area > gfaCap) break;
+    // Stop when the planes have cut a tower floor below half its typical plate: not a usable floor.
+    if (part === "tower" && f.area < TOWER_MIN_SHARE * towerArea) break;
+    floors.push({ k, z0: (k - 1) * fh, z1: k * fh, polys: f.polys, area: f.area, part });
+    gfa += f.area;
+  }
+  const towerFloors = floors.filter((f) => f.part === "tower").length;
+  return {
+    id: "A", name: "Podium + tower",
+    summary: `${Math.min(PODIUM_FLOORS, floors.length)}-floor podium, ${towerFloors}-floor tower set ${TOWER_INSET_M} m in from the podium edge`,
+    floors, gfa, height: floors.length ? floors[floors.length - 1].z1 : 0,
+  };
+}
+
+export function conceptB(ctx: ConceptContext): Concept {
+  const { plot, floorHeight: fh } = ctx;
+  const A = Math.abs(ringArea(plot.ring));
+  const gfaCap = Math.min(FAR_MAX * A, EXTRA_LARGE_AREA_SQM - 1);
+  const ground = polysToPaths(plateAt(plot, fh, "low").polys);
+  // Size the block so every floor that fits under 23 m also fits under the GFA cap.
+  const maxFloors = Math.floor((HIGH_RISE_HEIGHT_M - 0.01) / fh);
+  const block = shrinkToArea(ground, Math.min(ctx.maxFootprint, gfaCap / maxFloors));
+  const floors: ConceptFloor[] = [];
+  let gfa = 0;
+  for (let k = 1; k * fh < HIGH_RISE_HEIGHT_M; k++) {
+    const f = floorFrom(block, plot, k, fh, "low");
+    if (f.area < MIN_FLOOR_SQM || gfa + f.area > gfaCap) break;
+    floors.push({ k, z0: (k - 1) * fh, z1: k * fh, polys: f.polys, area: f.area, part: "block" });
+    gfa += f.area;
+  }
+  return {
+    id: "B", name: "Low-rise block",
+    summary: `${floors.length} floors under 23 m and under 10,000 m², so MR 33 does not apply`,
+    floors, gfa, height: floors.length ? floors[floors.length - 1].z1 : 0,
+  };
+}
+
+export type Status = "pass" | "fail" | "info";
+export interface CheckRow { id: string; title: string; source: string; status: Status; value: string; note?: string }
+
+export interface ConceptCheck {
+  concept: Concept;
+  rows: CheckRow[];
+  passes: boolean;
+  isHighRise: boolean;
+  footprint: number;
+  openSpace: number;
+  units: number;
+  parking: { spaces: number; basis: string };
+}
+
+const fmt = (n: number, d = 0) => n.toLocaleString("en-US", { maximumFractionDigits: d, minimumFractionDigits: d });
+
+/** Independent rule check of a concept (never trusts the generator). */
+export function checkConcept(c: Concept, ctx: ConceptContext, avgUnitSqm: number): ConceptCheck {
+  const { plot, buildingType } = ctx;
+  const A = Math.abs(ringArea(plot.ring));
+  const gfa = c.floors.reduce((s, f) => s + f.area, 0);
+  const height = c.height;
+  const maxFloor = Math.max(0, ...c.floors.map((f) => f.area));
+  const isHighRise = height >= HIGH_RISE_HEIGHT_M || gfa >= EXTRA_LARGE_AREA_SQM || maxFloor >= EXTRA_LARGE_AREA_SQM;
+
+  const all = new Paths64();
+  for (const f of c.floors) for (const p of polysToPaths(f.polys)) all.push(p);
+  const footprint = all.length ? pathsArea(union(all)) : 0;
+  const openSpace = A - footprint;
+
+  // Every floor must sit inside the plate allowed at its top, under the regime its own size triggers.
+  let worst = 0, worstFloor = 0;
+  for (const f of c.floors) {
+    const plate = plateAt(plot, f.z1, isHighRise ? "high" : "low");
+    const out = pathsArea(difference(polysToPaths(f.polys), polysToPaths(plate.polys)));
+    if (out > worst) { worst = out; worstFloor = f.k; }
+  }
+
+  const share = openSpaceShareOfLand(buildingType);
+  const f10 = longestFrontage(plot, ACCESS_MIN_ROAD_M);
+  const f18 = longestFrontage(plot, ACCESS_LARGE_MIN_ROAD_M);
+  const needsLarge = gfa > ACCESS_LARGE_GFA_SQM;
+  const access = needsLarge ? f18 : f10;
+  const accessOk = access.length >= ACCESS_MIN_FRONTAGE_M;
+  const widest = Math.max(0, ...plot.roadWidths.map((w) => w ?? 0));
+  const units = buildingType === "condo" ? Math.floor((gfa * NET_TO_GROSS) / avgUnitSqm) : 0;
+  const parking = parkingRequired(buildingType, gfa, units, avgUnitSqm);
+
+  const rows: CheckRow[] = [
+    { ...CITE.R1, status: gfa <= FAR_MAX * A + 1e-6 ? "pass" : "fail", value: `${fmt(gfa)} of ${fmt(FAR_MAX * A)} m² (FAR ${fmt(gfa / A, 2)})` },
+    { ...CITE.ENV, status: worst <= 0.5 ? "pass" : "fail", value: worst <= 0.5 ? `all ${c.floors.length} floors inside their allowed plate` : `floor ${worstFloor} is ${fmt(worst, 1)} m² outside` },
+    { ...CITE.R6, status: openSpace + 1e-6 >= share * A ? "pass" : "fail", value: `${fmt(openSpace)} m² uncovered, needs ${fmt(share * A)} m² (${share * 100}%)` },
+    { ...CITE.R2, status: openSpace + 1e-6 >= OSR_MIN * gfa ? "pass" : "fail", value: `${fmt((100 * openSpace) / Math.max(gfa, 1), 1)}% of GFA, needs 4.5%` },
+    { ...CITE.R3, status: "info", value: `landscape ≥ ${fmt(PERMEABLE_SHARE_OF_OPEN_SPACE * Math.max(share * A, OSR_MIN * gfa))} m² as permeable ground` },
+    { ...CITE.R13, status: "info", value: isHighRise ? `high-rise / extra-large (${fmt(height, 1)} m, ${fmt(gfa)} m²): MR 33 applies` : `${fmt(height, 1)} m and ${fmt(gfa)} m²: below MR 33 thresholds` },
+    { ...CITE.R14, status: !isHighRise ? "pass" : accessOk ? "pass" : "fail",
+      value: !isHighRise ? "not required below MR 33 thresholds" : `${fmt(access.length, 1)} m frontage on roads ≥ ${needsLarge ? 18 : 10} m, needs 12 m`,
+      note: isHighRise && !accessOk ? `This plot's widest road is ${widest} m` : undefined },
+  ];
+  if (buildingType === "office") {
+    const limited = gfa > OFFICE_LARGE_SQM;
+    rows.push({ ...CITE.R5, status: !limited || widest >= OFFICE_LARGE_MIN_ROAD_M ? "pass" : "fail",
+      value: limited ? `office over 10,000 m² needs a road ≥ 16 m (widest here ${widest} m)` : "office under 10,000 m², no road limit",
+      note: limited && widest < OFFICE_LARGE_MIN_ROAD_M ? "Allowed anyway if within 500 m of a rail station; not checked" : undefined });
+  }
+  rows.push({ ...CITE.R18, status: "info", value: `${fmt(parking.spaces)} spaces (${parking.basis})${buildingType === "condo" ? `, about ${fmt(units)} units` : ""}`,
+    note: buildingType === "condo" ? "Unit count assumes 75% of GFA is sellable. Source conflict on the 60 m² condition, see D-012" : undefined });
+  if (buildingType === "condo") rows.push({ ...CITE.EIA, status: "info", value: units >= 80 || gfa >= 4000 ? "likely required (80+ units or 4,000+ m²)" : "likely not required", note: "Threshold not verified against the notification" });
+
+  return { concept: c, rows, passes: rows.every((r) => r.status !== "fail"), isHighRise, footprint, openSpace, units, parking };
+}

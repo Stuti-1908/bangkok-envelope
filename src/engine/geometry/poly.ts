@@ -125,3 +125,42 @@ export function toPolys(ps: Paths64): Poly[] {
   }
   return outers.map((o) => o.poly);
 }
+
+/** Polygons (with holes) back to Clipper paths. */
+export function polysToPaths(polys: Poly[]): Paths64 {
+  const ps = new Paths64();
+  for (const p of polys) for (const r of toPaths([p.outer, ...p.holes])) ps.push(r);
+  return ps;
+}
+
+/**
+ * Inward offset (erosion) by d: removes every point within d of the boundary.
+ * Built from the same round-ended segment buffers as the setbacks, because
+ * clipper2-js InflatePaths on closed paths does not offset by the requested delta
+ * (measured: -5 m on a 40 x 30 rectangle gave 705 m², not 600 m²).
+ */
+export function shrink(ps: Paths64, d: number): Paths64 {
+  if (d <= 0) return ps;
+  const cut = new Paths64();
+  for (const path of ps) {
+    const r = fromPath(path);
+    for (let i = 0; i < r.length; i++) for (const b of segmentBuffer(r[i], r[(i + 1) % r.length], d)) cut.push(b);
+  }
+  return difference(ps, union(cut));
+}
+
+/**
+ * Shrinks a region uniformly until its area is at most `maxArea`.
+ * Binary search on the inward offset; returns the region unchanged if it already fits.
+ */
+export function shrinkToArea(ps: Paths64, maxArea: number): Paths64 {
+  if (pathsArea(ps) <= maxArea) return ps;
+  let lo = 0, hi = 200;
+  let best = new Paths64();
+  for (let i = 0; i < 30; i++) {
+    const mid = (lo + hi) / 2;
+    const s = shrink(ps, mid);
+    if (pathsArea(s) <= maxArea) { best = s; hi = mid; } else lo = mid;
+  }
+  return best;
+}

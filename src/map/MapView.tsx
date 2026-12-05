@@ -8,7 +8,7 @@ import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 maplibregl.setWorkerUrl(workerUrl);
 import type { LngLat } from "../engine/projection";
 import type { Analysis } from "../engine/analyze";
-import { EnvelopeLayer } from "./envelopeLayer";
+import { EnvelopeLayer, type View } from "./envelopeLayer";
 import { SITE_BBOX } from "../site/bbox";
 
 export type Mode = "edit" | "draw";
@@ -20,6 +20,7 @@ export interface MapViewProps {
   hiddenBuildingIds: string[];
   analysis: Analysis | null;
   analysisOrigin: LngLat;
+  view: View;
   mode: Mode;
   focusKey: string; // fly to the plot whenever this changes
   onRingChange: (ring: LngLat[], roadWidths: (number | null)[], done: boolean) => void;
@@ -30,6 +31,20 @@ export interface MapViewProps {
 const BASE_STYLE = "https://tiles.openfreemap.org/styles/positron";
 
 const fc = (features: GeoJSON.Feature[]): GeoJSON.FeatureCollection => ({ type: "FeatureCollection", features });
+
+/** Camera bearing that stands on the widest road and looks across the plot (the street view a client knows). */
+function roadsideBearing(ring: LngLat[], widths: (number | null)[]): number {
+  let best = -1, w = 0;
+  widths.forEach((v, i) => { if (v != null && v > w) { w = v; best = i; } });
+  if (best < 0) return -28;
+  const n = ring.length;
+  const cx = ring.reduce((s, p) => s + p[0], 0) / n, cy = ring.reduce((s, p) => s + p[1], 0) / n;
+  const a = ring[best], b = ring[(best + 1) % n];
+  const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
+  const k = Math.cos((cy * Math.PI) / 180);
+  // Offset 30° so the view shows two faces of the massing, not a flat elevation.
+  return (Math.atan2((cx - mx) * k, cy - my) * 180) / Math.PI - 30;
+}
 
 function plotFeatures(ring: LngLat[], widths: (number | null)[], selected: number | null) {
   const n = ring.length;
@@ -64,7 +79,7 @@ export function MapView(props: MapViewProps) {
       center: props.ring[0] ?? [(SITE_BBOX.west + SITE_BBOX.east) / 2, (SITE_BBOX.south + SITE_BBOX.north) / 2],
       zoom: 17.2,
       pitch: 58,
-      bearing: -28,
+      bearing: roadsideBearing(props.ring, props.roadWidths),
       maxPitch: 80,
       canvasContextAttributes: { antialias: true },
       maxBounds: [[SITE_BBOX.west - 0.01, SITE_BBOX.south - 0.01], [SITE_BBOX.east + 0.01, SITE_BBOX.north + 0.01]],
@@ -101,6 +116,7 @@ export function MapView(props: MapViewProps) {
       const layer = new EnvelopeLayer();
       map.addLayer(layer);
       layerRef.current = layer;
+      layer.setData(propsRef.current.analysisOrigin, propsRef.current.analysis, propsRef.current.view);
       map.addLayer({ id: "plot-edges", type: "line", source: "plot-edges",
         paint: { "line-color": ["case", ["get", "sel"], "#111", ["get", "road"], "#d9622b", "#3d3a36"], "line-width": ["case", ["get", "sel"], 5, ["get", "road"], 4, 2] } });
       map.addLayer({ id: "plot-edge-labels", type: "symbol", source: "plot-edges",
@@ -205,9 +221,10 @@ export function MapView(props: MapViewProps) {
     (map.getSource("plot-verts") as GeoJSONSource).setData(p.mode === "edit" ? f.verts : fc([]));
     (map.getSource("plot-mids") as GeoJSONSource).setData(p.mode === "edit" ? f.mids : fc([]));
     map.setFilter("site-buildings", ["!", ["in", ["get", "id"], ["literal", p.hiddenBuildingIds]]]);
-    layerRef.current?.setData(p.analysisOrigin, p.analysis);
   };
-  useEffect(sync, [props.ring, props.roadWidths, props.selectedEdge, props.hiddenBuildingIds, props.analysis, props.mode]);
+  useEffect(sync, [props.ring, props.roadWidths, props.selectedEdge, props.hiddenBuildingIds, props.mode]);
+  // Plot 3D is rebuilt only when the result or the view changes, not on every edge click.
+  useEffect(() => { layerRef.current?.setData(props.analysisOrigin, props.analysis, props.view); }, [props.analysis, props.analysisOrigin, props.view]);
 
   useEffect(() => {
     if (props.mode === "draw") {
@@ -221,7 +238,7 @@ export function MapView(props: MapViewProps) {
     if (!map || !props.ring.length) return;
     const xs = props.ring.map((p) => p[0]), ys = props.ring.map((p) => p[1]);
     const c: LngLat = [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];
-    map.easeTo({ center: c, zoom: 17.4, pitch: 58, duration: 900 });
+    map.easeTo({ center: c, zoom: 17.8, pitch: 60, bearing: roadsideBearing(props.ring, props.roadWidths), duration: 900 });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.focusKey]);
 

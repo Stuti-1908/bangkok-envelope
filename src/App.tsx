@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import presetsJson from "./site/presets.json";
 import { MapView, type Mode } from "./map/MapView";
 import { makeFrame, type LngLat, type Vec2 } from "./engine/projection";
-import { analyze, type Analysis } from "./engine/analyze";
+import { analyze, type Analysis, type AnalyzeInput } from "./engine/analyze";
+import type { View } from "./map/envelopeLayer";
 import type { BuildingType } from "./engine/rules/ya9";
 import type { Regime } from "./engine/envelope";
 import { formatRaiNganWah } from "./engine/units";
@@ -13,7 +14,7 @@ const PRESETS = presetsJson as unknown as Preset[];
 
 interface SiteData {
   roads: { id: string; name: string | null; nameEn: string | null; w: number; coords: LngLat[] }[];
-  buildings: { id: string; c: LngLat }[];
+  buildings: { id: string; ring: LngLat[]; bb: [number, number, number, number] }[];
   stats: { buildings: number; heightTagged: number; roads: number; osmBase: string | null };
 }
 
@@ -33,6 +34,61 @@ function pointInRing(p: LngLat, ring: LngLat[]): boolean {
   return c;
 }
 
+function bbox(ring: LngLat[]): [number, number, number, number] {
+  let w = Infinity, s = Infinity, e = -Infinity, n = -Infinity;
+  for (const [x, y] of ring) { w = Math.min(w, x); e = Math.max(e, x); s = Math.min(s, y); n = Math.max(n, y); }
+  return [w, s, e, n];
+}
+
+function segmentsCross(a: LngLat, b: LngLat, c: LngLat, d: LngLat): boolean {
+  const o = (p: LngLat, q: LngLat, r: LngLat) => Math.sign((q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]));
+  return o(a, b, c) !== o(a, b, d) && o(c, d, a) !== o(c, d, b);
+}
+
+/** True when two simple polygons overlap at all: a corner inside the other, or edges crossing. */
+function ringsOverlap(p: LngLat[], q: LngLat[]): boolean {
+  if (p.some((v) => pointInRing(v, q)) || q.some((v) => pointInRing(v, p))) return true;
+  for (let i = 0; i < p.length; i++) for (let j = 0; j < q.length; j++) {
+    if (segmentsCross(p[i], p[(i + 1) % p.length], q[j], q[(j + 1) % q.length])) return true;
+  }
+  return false;
+}
+
+/** Runs the engine in a worker; the newest request always wins. Falls back to the main thread. */
+function useAnalysis(input: (AnalyzeInput & { origin: LngLat }) | null) {
+  const [state, setState] = useState<{ analysis: Analysis | null; origin: LngLat; ms: number }>({ analysis: null, origin: [0, 0], ms: 0 });
+  const workerRef = useRef<Worker | null>(null);
+  const seqRef = useRef(0);
+  const pending = useRef(new Map<number, LngLat>());
+  useEffect(() => {
+    try {
+      const w = new Worker(new URL("./engine/worker.ts", import.meta.url), { type: "module" });
+      w.onmessage = (e: MessageEvent<{ seq: number; analysis?: Analysis; error?: string; ms: number }>) => {
+        const origin = pending.current.get(e.data.seq);
+        pending.current.delete(e.data.seq);
+        if (e.data.seq !== seqRef.current || !origin) return; // stale
+        if (e.data.analysis) setState({ analysis: e.data.analysis, origin, ms: e.data.ms });
+        else console.error(e.data.error);
+      };
+      workerRef.current = w;
+      return () => w.terminate();
+    } catch { workerRef.current = null; }
+  }, []);
+  useEffect(() => {
+    if (!input) { setState((s) => ({ ...s, analysis: null })); return; }
+    const { origin, ...rest } = input;
+    const seq = ++seqRef.current;
+    if (workerRef.current) {
+      pending.current.set(seq, origin);
+      workerRef.current.postMessage({ seq, input: rest });
+    } else {
+      const t0 = performance.now();
+      setState({ analysis: analyze(rest), origin, ms: performance.now() - t0 });
+    }
+  }, [input]);
+  return state;
+}
+
 function useSiteData(): SiteData | null {
   const [data, setData] = useState<SiteData | null>(null);
   useEffect(() => {
@@ -40,7 +96,7 @@ function useSiteData(): SiteData | null {
       const buildings = (b.features as { properties: { id: string; src: string }; geometry: { coordinates: LngLat[][] } }[]);
       setData({
         roads: r.features.map((f: { properties: { id: string; name: string | null; nameEn: string | null; w: number }; geometry: { coordinates: LngLat[] } }) => ({ ...f.properties, coords: f.geometry.coordinates })),
-        buildings: buildings.map((f) => ({ id: f.properties.id, c: centroid(f.geometry.coordinates[0].slice(0, -1)) })),
+        buildings: buildings.map((f) => { const ring = f.geometry.coordinates[0].slice(0, -1); return { id: f.properties.id, ring, bb: bbox(ring) }; }),
         stats: { buildings: buildings.length, heightTagged: buildings.filter((f) => f.properties.src !== "fallback").length, roads: r.features.length, osmBase: b.meta?.osmBase ?? null },
       });
     });
@@ -59,20 +115,23 @@ export default function App() {
   const [mode, setMode] = useState<Mode>("edit");
   const [selectedEdge, setSelectedEdge] = useState<number | null>(null);
   const [focusKey, setFocusKey] = useState(PRESETS[0].id);
+  const [view, setView] = useState<View>("envelope");
+  const [avgUnit, setAvgUnit] = useState(45);
 
   const origin = useMemo(() => centroid(ring), [ring]);
-  const { analysis, ms } = useMemo(() => {
-    if (ring.length < 3) return { analysis: null as Analysis | null, ms: 0 };
+  const input = useMemo(() => {
+    if (ring.length < 3) return null;
     const frame = makeFrame(origin);
-    const t0 = performance.now();
-    const a = analyze({ plot: { ring: ring.map((p) => frame.toLocal(p)), roadWidths }, buildingType, floorHeight, regime });
-    return { analysis: a, ms: performance.now() - t0 };
-  }, [ring, roadWidths, buildingType, floorHeight, regime, origin]);
+    return { origin, plot: { ring: ring.map((p) => frame.toLocal(p)), roadWidths }, buildingType, floorHeight, regime, avgUnitSqm: avgUnit };
+  }, [ring, roadWidths, buildingType, floorHeight, regime, origin, avgUnit]);
+  const { analysis, origin: analysisOrigin, ms } = useAnalysis(input);
 
-  const hiddenBuildingIds = useMemo(
-    () => (site ? site.buildings.filter((b) => pointInRing(b.c, ring)).map((b) => b.id) : []),
-    [site, ring],
-  );
+  // Hide every existing building that touches the plot, not just ones whose centre is inside.
+  const hiddenBuildingIds = useMemo(() => {
+    if (!site || ring.length < 3) return [];
+    const [w, s, e, n] = bbox(ring);
+    return site.buildings.filter((b) => b.bb[0] <= e && b.bb[2] >= w && b.bb[1] <= n && b.bb[3] >= s && ringsOverlap(b.ring, ring)).map((b) => b.id);
+  }, [site, ring]);
 
   const loadPreset = (p: Preset) => {
     setPresetId(p.id);
@@ -150,6 +209,12 @@ export default function App() {
           <label className="field">Floor to floor (m)
             <input type="number" min={2.6} max={6} step={0.1} value={floorHeight} onChange={(e) => setFloorHeight(Math.min(6, Math.max(2.6, Number(e.target.value) || 3)))} />
           </label>
+          {buildingType === "condo" && (
+            <label className="field">Average unit size (m²)
+              <input type="number" min={20} max={300} step={1} value={avgUnit} onChange={(e) => setAvgUnit(Math.min(300, Math.max(20, Number(e.target.value) || 45)))} />
+            </label>
+          )}
+          {buildingType === "condo" && <p className="hint">Sets the unit count, and so the parking rule: 60 m² and up is one space per unit, smaller units park at one space per 120 m².</p>}
         </section>
 
         {a && (
@@ -163,6 +228,42 @@ export default function App() {
               <div><label>Footprint cap</label><b>{fmt(a.maxFootprint)} m²</b><small>{fmt((100 * a.maxFootprint) / a.plotArea, 1)}% of plot</small></div>
               <div className="wide"><label>Buildable floor area</label><b>{fmt(a.achievableGfa)} m²</b><small>limited by {a.bindingConstraint}</small></div>
             </div>
+          </section>
+        )}
+
+        {a && (
+          <section>
+            <h2>Concepts</h2>
+            <div className="seg">
+              {(["envelope", "A", "B"] as const).map((v) => (
+                <button key={v} className={view === v ? "on" : ""} onClick={() => setView(v)}>{v === "envelope" ? "Envelope" : `Concept ${v}`}</button>
+              ))}
+            </div>
+            {a.concepts.map((c) => (
+              <div key={c.concept.id} className={`concept${view === c.concept.id ? " on" : ""}`} onClick={() => setView(c.concept.id)}>
+                <div className="ch">
+                  <b>{c.concept.id}. {c.concept.name}</b>
+                  <span className={`pill ${c.passes ? "pass" : "fail"}`}>{c.passes ? "passes" : "fails"}</span>
+                </div>
+                <p className="cs">{c.concept.summary}</p>
+                <div className="cm">
+                  <span><label>Floors</label>{c.concept.floors.length}</span>
+                  <span><label>Height</label>{fmt(c.concept.height, 1)} m</span>
+                  <span><label>Floor area</label>{fmt(c.concept.gfa)} m²</span>
+                  <span><label>FAR</label>{fmt(c.concept.gfa / a.plotArea, 2)}</span>
+                  <span><label>Footprint</label>{fmt((100 * c.footprint) / a.plotArea, 0)}%</span>
+                  <span><label>Parking</label>{fmt(c.parking.spaces)}</span>
+                </div>
+                <ul className="checks">
+                  {c.rows.map((r) => (
+                    <li key={r.id} className={r.status}>
+                      <span className={`pill ${r.status}`}>{r.status === "info" ? "note" : r.status}</span>
+                      <div><b>{r.title}</b> <span className="rv">{r.value}</span>{r.note && <div className="rn">{r.note}</div>}<div className="rs">{r.source}</div></div>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
           </section>
         )}
 
@@ -218,7 +319,8 @@ export default function App() {
           selectedEdge={selectedEdge}
           hiddenBuildingIds={hiddenBuildingIds}
           analysis={analysis}
-          analysisOrigin={origin}
+          analysisOrigin={analysisOrigin}
+          view={view}
           mode={mode}
           focusKey={focusKey}
           onRingChange={(r, w) => { setRing(r); setRoadWidths(w); setPresetId("custom"); }}
@@ -227,7 +329,9 @@ export default function App() {
         />
         <div className="legend">
           <span><i className="sw env" />Allowed envelope</span>
-          <span><i className="sw floor" />Floor plates</span>
+          {view === "envelope" && <span><i className="sw floor" />Floor plates</span>}
+          {view === "A" && <><span><i className="sw podium" />Podium</span><span><i className="sw tower" />Tower</span></>}
+          {view === "B" && <span><i className="sw block" />Low-rise block</span>}
           <span><i className="sw road" />Road edge</span>
           <span><i className="sw ctx" />Existing buildings</span>
         </div>

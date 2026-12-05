@@ -4,6 +4,7 @@ import { makeFrame } from "./projection";
 import { heightPlaneSetback, neighbourSetback, roadSetbackFromBoundary } from "./rules/ya9";
 import { computeEnvelope, plateAt, type PlotInput } from "./envelope";
 import { analyze, longestFrontage } from "./analyze";
+import { pathsArea, shrink, shrinkToArea, toPaths } from "./geometry/poly";
 
 // 40 m wide (x) by 30 m deep (y); edge 0 is the south edge.
 const rect = (south: number | null): PlotInput => ({
@@ -133,3 +134,53 @@ describe("analysis", () => {
     expect(longestFrontage(plot, 10).length).toBeCloseTo(13, 6);
   });
 });
+
+describe("offset helpers", () => {
+  it("shrinks a rectangle by exactly d on every side", () => {
+    const r = toPaths([[[0, 0], [40, 0], [40, 30], [0, 30]]]);
+    expect(pathsArea(shrink(r, 5))).toBeCloseTo(30 * 20, 3);
+    expect(pathsArea(shrinkToArea(r, 600))).toBeCloseTo(600, 0);
+  });
+});
+
+describe("concepts", () => {
+  const big = (w: number): PlotInput => ({ ring: [[0, 0], [60, 0], [60, 50], [0, 50]], roadWidths: [w, null, null, null] });
+
+  it("on a 7 m soi the tower fails road access and the low-rise block passes", () => {
+    const a = analyze({ plot: big(7), buildingType: "condo", floorHeight: 3, regime: "auto" });
+    const [A, B] = a.concepts;
+    expect(A.isHighRise).toBe(true);
+    expect(A.rows.find((r) => r.id === "R14")?.status).toBe("fail");
+    expect(A.passes).toBe(false);
+    expect(B.isHighRise).toBe(false);
+    expect(B.passes).toBe(true);
+    expect(B.concept.height).toBeLessThan(23);
+    expect(B.concept.gfa).toBeLessThan(10000);
+  });
+
+  it("on an 18 m road the tower passes every hard rule and stays within FAR", () => {
+    const a = analyze({ plot: big(18), buildingType: "condo", floorHeight: 3, regime: "auto" });
+    const A = a.concepts[0];
+    expect(A.passes).toBe(true);
+    expect(A.concept.gfa).toBeLessThanOrEqual(7 * 3000 + 1e-6);
+    expect(A.concept.gfa).toBeGreaterThan(B_MIN);
+    // floor areas add up
+    expect(A.concept.floors.reduce((s, f) => s + f.area, 0)).toBeCloseTo(A.concept.gfa, 6);
+  });
+
+  it("office over 10,000 m² on a 10 m road fails the PLAN use limit", () => {
+    const a = analyze({ plot: big(10), buildingType: "office", floorHeight: 3.6, regime: "auto" });
+    const A = a.concepts[0];
+    expect(A.concept.gfa).toBeGreaterThan(10000);
+    expect(A.rows.find((r) => r.id === "R5")?.status).toBe("fail");
+  });
+
+  it("condo parking switches basis at 60 m² units", () => {
+    const small = analyze({ plot: big(18), buildingType: "condo", floorHeight: 3, regime: "auto", avgUnitSqm: 45 }).concepts[0];
+    const large = analyze({ plot: big(18), buildingType: "condo", floorHeight: 3, regime: "auto", avgUnitSqm: 80 }).concepts[0];
+    expect(small.parking.basis).toContain("120");
+    expect(large.parking.spaces).toBe(Math.max(large.units, Math.ceil(large.concept.gfa / 120)));
+  });
+});
+
+const B_MIN = 10000;
